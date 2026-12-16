@@ -1,0 +1,37 @@
+# 영상·사진 (개인정보) — 어떤 영상·사진도 올리지 않음 (yh-front 아이콘만 예외)
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.avi
+*.mkv
+*.m4v
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+!yh-front/icon/**
+!yh-front/assets/**
+
+# 실행 기록 (실명 포함)·임시 결과
+main/logs/
+main/outputs/_log_*
+main/outputs/jh/
+main/outputs/before_bowskip/
+main/outputs/_bak_phone/
+*_fill*.csv
+
+# 실명이 든 메모·개인 메모·대본
+cj-dl/행동 정답 메모.txt
+cj-dl/라즈베리 실행 코드.txt
+cj-dl/데이터_명세서.xlsx
+*.pdf
+*.zip
+
+# 파이썬·환경
+__pycache__/
+*.pyc
+*.tmp
+.venv*/
+.vscode/

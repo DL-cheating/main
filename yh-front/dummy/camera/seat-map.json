@@ -1,0 +1,13 @@
+[
+  {
+    "examId": "suneung-2027-1",
+    "columns": ["D", "C", "B", "A"],
+    "rows": [5, 4, 3, 2, 1],
+    "area": {
+      "topLeft": [0.18, 0.2],
+      "topRight": [0.82, 0.2],
+      "bottomRight": [1.0, 0.98],
+      "bottomLeft": [0.0, 0.98]
+    }
+  }
+]
