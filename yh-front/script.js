@@ -138,13 +138,12 @@ function escapeHTML(value) {
    * 칸마다 이름 / 좌석번호 / 수험번호. 반환: { 좌석: 칸 요소 }
    */
   function renderSeatChart(el, students) {
-    // 교사 시점 (12/17): 교탁이 아래, 1번 줄이 교탁 쪽, 열은 D C B A — 교탁 쪽 카메라 영상과 같은 방향
-    const cols = [...new Set(students.map((s) => s.seat[0]))].sort().reverse();
+    const cols = [...new Set(students.map((s) => s.seat[0]))].sort();
     const rows = Math.max(...students.map((s) => Number(s.seat.slice(1))));
     const bySeat = Object.fromEntries(students.map((s) => [s.seat, s]));
 
     let cells = "";
-    for (let r = rows; r >= 1; r--) {
+    for (let r = 1; r <= rows; r++) {
       for (const c of cols) {
         const st = bySeat[c + r];
         cells += st
@@ -158,9 +157,9 @@ function escapeHTML(value) {
 
     el.style.setProperty("--seat-cols", cols.length);
     el.innerHTML = `
+      <div class="seat-chart__front">교탁</div>
       <div class="seat-chart__cols">${cols.map((c) => `<span>${escapeHTML(c)}</span>`).join("")}</div>
-      <div class="seat-chart__grid">${cells}</div>
-      <div class="seat-chart__front">교탁</div>`;
+      <div class="seat-chart__grid">${cells}</div>`;
 
     return Object.fromEntries(
       [...el.querySelectorAll(".seat[data-seat]")].map((n) => [n.dataset.seat, n])
