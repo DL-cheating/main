@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
+  <script src="../protect.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>실시간 감지</title>
   <link rel="stylesheet" href="../styles.css" />
@@ -13,7 +14,7 @@
     <header class="live-header">
       <div class="live-header__left">
         <div class="live-header__time" id="clock-wrap">
-          <img src="assets/rec-dot.svg" alt="" />
+          <img src="../icon/rec-dot.svg" alt="" />
           <span id="clock">00:00:00</span>
         </div>
         <span class="live-header__status" id="exam-status" hidden>시험 중</span>
@@ -34,7 +35,7 @@
         <button type="button" class="live-header__bell" id="bell" aria-label="행동 감지 알림" aria-expanded="false" aria-controls="alert-panel">
           <img src="../icon/bell.png" alt="" />
           <span class="live-header__badge" id="bell-badge" hidden>
-            <img src="assets/rec-dot.svg" alt="" />
+            <img src="../icon/rec-dot.svg" alt="" />
             <span id="bell-count">0</span>
           </span>
         </button>
@@ -50,6 +51,19 @@
 
       <video class="live-view__video" id="cam-video" muted playsinline hidden></video>
       <div class="faces" id="faces"></div>
+
+      <!-- 행동 경고 카드: 종료 후 작성·쪽지 사용·물건 건네기·휴대폰 사용·두리번거리기 (script.js showWarning) -->
+      <div class="warning" id="warning" role="alert" hidden>
+        <b class="warning__head">해당 학생에게 주의를 주십시오</b>
+        <div class="warning__body">
+          <b id="warning-action"></b>
+          <div class="warning__who">
+            <b class="warning__seat" id="warning-seat"></b>
+            <b class="warning__name" id="warning-name"></b>
+            <b class="warning__no" id="warning-no"></b>
+          </div>
+        </div>
+      </div>
 
       <!-- 촬영 시작 → 시험 시작 → 시험 종료 → 촬영 종료 -->
       <button type="button" class="rec-btn" id="control-btn">

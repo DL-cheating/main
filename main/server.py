@@ -51,9 +51,10 @@ from front_seats import SeatLayout  # noqa: E402
 FRONT = paths.PROJECT / "yh-front"
 LOGS = Path(__file__).resolve().parent / "logs"
 LOG_COLS = ["기록시각", "구분", "시험", "좌석", "수험번호", "이름", "안경", "행동", "영상시각(초)", "행동 시작(초)", "행동 끝(초)", "모듈", "상세"]
+# 행동 이름은 프론트(yh-front script.js WARNING_ACTIONS) 와 같게 — 같아야 경고 카드가 뜸 (12/17)
 ACTION = {"ear_touch": "귀 만지기", "tilt": "몸 기울기", "glasses_on": "안경 착용", "glasses_off": "안경 벗음",
-          "absent": "자리 비움", "wrist_under_desk": "손 책상 아래", "note": "쪽지 의심", "passing": "물건 건네기 의심",
-          "looking_around": "두리번거림", "phone_use": "휴대폰 사용 의심", "writing_after_end": "종료 후 작성",
+          "absent": "자리 비움", "wrist_under_desk": "손 책상 아래", "note": "쪽지 사용", "passing": "물건 건네기",
+          "looking_around": "두리번거리기", "phone_use": "휴대폰 사용", "writing_after_end": "종료 후 작성",
           "posture_suspect": "손 내리고 숙임 (휴대폰 등 의심)"}
 
 

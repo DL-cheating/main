@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
+  <script src="../protect.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>데이터 전송</title>
   <link rel="stylesheet" href="../styles.css" />
@@ -18,7 +19,7 @@
             <div class="transfer__head">
               <div class="transfer__desc">
                 <div class="transfer__icon">
-                  <img src="../icon/데이터 전송.png" alt="" />
+                  <img src="../icon/cloud-upload-3d.png" alt="" />
                 </div>
                 <div class="transfer__text">
                   <p class="transfer__label" id="label">시험 데이터 전송 전</p>
@@ -49,7 +50,7 @@
       <div class="transfer__actions">
         <!-- 전송 전: 새로고침(서버 연결 다시 확인) + 데이터 전송 -->
         <button type="button" class="btn" id="refresh-btn" data-show="ready">
-          <img class="btn__icon" id="refresh-icon" src="../icon/redo.png" alt="" />
+          <img class="btn__icon" id="refresh-icon" src="../icon/refresh-white.png" alt="" />
           전송 상태 새로고침
         </button>
         <button type="button" class="btn btn--primary" id="send-btn" data-show="ready">

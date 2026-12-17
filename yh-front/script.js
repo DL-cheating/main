@@ -86,7 +86,7 @@ function escapeHTML(value) {
 /* 감독관/관리자 코드 → 시험 정보 / 수험생 명단
  * 코드: yh-web/dummy/code/codes.json
  * 시험 정보: yh-web/dummy/exam/exams.json
- * 수험생: yh-web/dummy/examinee/examinees.json
+ * 수험생: yh-web/dummy/examinee/student1~5.json
  * 웹캠 좌석 영역: yh-web/dummy/camera/seat-map.json
  */
 (function () {
@@ -102,14 +102,22 @@ function escapeHTML(value) {
     return JSON.parse(xhr.responseText);
   }
 
-  const codes = loadJSON("code/codes.json");
+  // 관리자 화면에서 고친 감독관 명단(수정·추가·코드 재발급)이 있으면 그것을 씀 (localStorage "yh:codes")
+  // → 재발급 뒤에는 예전 코드로는 들어올 수 없음
+  const savedCodes = localStorage.getItem("yh:codes");
+  const codes = savedCodes ? JSON.parse(savedCodes) : loadJSON("code/codes.json");
   const exams = loadJSON("exam/exams.json");
-  const students = loadJSON("examinee/examinees.json");
+  // 시험·고사실별 명단: 시험마다 파일 하나 (student1 = 582회 … student5 = 586회)
+  const rosters = [1, 2, 3, 4, 5].flatMap((n) => loadJSON(`examinee/student${n}.json`));
+  const roomKey = (v) => String(v || "").replace(/\s|고사실/g, ""); // "21고사실" / "21" → "21"
+  // 그 고사실 명단이 없으면 빈 명단 (다른 고사실의 명단은 쓰지 않음)
+  const rosterOf = (examId, room) =>
+    (rosters.find((r) => r.examId === examId && roomKey(r.room) === roomKey(room)) || { examinees: [] }).examinees;
   const seatMaps = loadJSON("camera/seat-map.json");
 
-  // { "시험ID": { title, datetime, site, siteShort, room, students } }
+  // { "시험ID": { title, datetime, site, siteShort, room } }
   const EXAMS = Object.fromEntries(
-    exams.map(({ examId, ...info }) => [examId, { ...info, students }])
+    exams.map(({ examId, ...info }) => [examId, info])
   );
 
   // { "코드": { name, role, examId } }
@@ -123,7 +131,7 @@ function escapeHTML(value) {
   // { "시험ID": { columns, rows, area } } — 웹캠 화면 속 좌석 위치 (SV_SEATCAM 참고)
   const SEAT_MAPS = Object.fromEntries(seatMaps.map(({ examId, ...m }) => [examId, m]));
 
-  window.SV_DATA = { EXAMS, SUPERVISORS, DEFAULT_CODE, SEAT_MAPS };
+  window.SV_DATA = { EXAMS, SUPERVISORS, DEFAULT_CODE, SEAT_MAPS, rosterOf };
 
   /**
    * 좌석 배치도: 수험생 목록으로 교탁 + 열(A~) x 번호(1~) 칸을 그림
@@ -179,10 +187,10 @@ function escapeHTML(value) {
         datetime: exam.datetime,
         site: exam.site,
         siteShort: exam.siteShort,
-        room: exam.room,
+        room: sup.room || exam.room, // 관리자가 배정한 고사실
       },
-      // 입실 여부 / 안경 유무 디폴트: 미입실 / 미착용
-      students: exam.students.map((s) => ({ ...s, present: false, glasses: false })),
+      // 입실 여부 / 안경 유무 디폴트: 미입실 / 미착용 — 명단은 그 시험(·고사실)의 것
+      students: SV_DATA.rosterOf(sup.examId, sup.room || exam.room).map((s) => ({ ...s, present: false, glasses: false })),
       // 카메라 점검: wait | running | done | missing | fail
       checks: { camera: "wait", face: "wait", storage: "wait" },
       faceMissing: [],
@@ -580,7 +588,8 @@ function escapeHTML(value) {
     const wrap = document.createElement("div");
     if (modal) wrap.className = "popup-backdrop";
     wrap.innerHTML = markup(counts);
-    container.appendChild(wrap);
+    // 모달은 body 에 붙여 창 전체를 50% 검정으로 덮음
+    (modal ? document.body : container).appendChild(wrap);
 
     const close = () => {
       wrap.remove();
@@ -734,12 +743,26 @@ const PAGES = {
       if (busy) return;
       const code = input.value.trim();
 
+      const locked = () => {
+        const sec = YH_LIMIT.wait("auth-code");
+        if (sec) setResult("error", `시도가 너무 많습니다. ${sec}초 뒤에 다시 입력해주세요`);
+        return sec > 0;
+      };
+      if (locked()) return input.select();
+
+      // 코드의 역할(관리자가 발급할 때 정함): 관리자 → 관리자 로그인 / 감독관 → 시험 정보 확인
+      const who = SV_DATA.SUPERVISORS[code];
+      const isAdmin = !!who && who.role === "관리자";
+
       // 틀림: 빨간 테두리 + 빨간 문구
-      if (!SV.login(code)) {
-        setResult("error", "인증코드를 다시 입력해주세요");
+      // 감독관 코드만 감독 상태(시험·고사실·명단)를 만듦. 관리자 코드는 상태 없이 관리자 로그인으로
+      if (!who || (!isAdmin && !SV.login(code))) {
+        YH_LIMIT.fail("auth-code");
+        if (!locked()) setResult("error", "인증코드를 다시 입력해주세요");
         input.select();
         return;
       }
+      YH_LIMIT.ok("auth-code");
 
       // 맞음: 초록 테두리 + 초록 문구 + 바로 막대 바 채우기
       busy = true;
@@ -751,7 +774,8 @@ const PAGES = {
         progress.setAttribute("aria-valuenow", "100");
       });
       setTimeout(() => {
-        location.href = "supervision/exam-info.html";
+        // [백엔드] 코드 확인은 서버(POST /api/auth/code → { role, examId, room })로 교체
+        location.href = isAdmin ? "admin/login.html" : "supervision/exam-info.html";
       }, FILL_DURATION + 150);
     }
 
@@ -941,7 +965,7 @@ const PAGES = {
       const fit = !!BTN_LABEL[key];
       const cls = fit ? " check-btn--fit" : v.wide ? " check-btn--wide" : "";
       el.innerHTML = `
-        <span class="pill pill--${v.pill}"><img src="assets/dot-${v.pill}.svg" alt="" />${v.text}</span>
+        <span class="pill pill--${v.pill}"><img src="../icon/status-dot-${v.pill}.svg" alt="" />${v.text}</span>
         <button type="button" class="check-btn${cls}" data-run="${key}" ${v.disabled ? "disabled" : ""}>${BTN_LABEL[key] || v.btn}</button>`;
     }
 
@@ -1262,6 +1286,31 @@ const PAGES = {
     let unread = 0;
 
 
+    /* ---------- 경고 카드 ---------- */
+    // 이 행동일 때만 카드를 띄움 (다른 행동은 알림 목록·박스에만)
+    const WARNING_ACTIONS = ["종료 후 작성", "쪽지 사용", "물건 건네기", "휴대폰 사용", "두리번거리기"];
+    let warningTimer = null;
+
+    function showWarning({ action, seat, name, examNo }) {
+      if (!WARNING_ACTIONS.includes(action)) return;
+      $("warning-action").textContent = action;
+      $("warning-seat").textContent = seat;
+      $("warning-name").textContent = name;
+      $("warning-no").textContent = examNo;
+      $("warning").hidden = false;
+      clearTimeout(warningTimer);
+      warningTimer = setTimeout(() => ($("warning").hidden = true), FLAG_MS);
+    }
+
+    // 모양 확인용: live.html?alert=demo → 5개 행동의 카드를 차례로 띄움 (알림 목록에는 남기지 않음)
+    if (new URLSearchParams(location.search).get("alert") === "demo") {
+      const student = presentStudents[0] || state.students[0];
+      let i = 0;
+      const next = () => student && showWarning({ ...student, action: WARNING_ACTIONS[i++ % WARNING_ACTIONS.length] });
+      next();
+      setInterval(next, FLAG_MS);
+    }
+
     function onDetect({ action, faceIndex, seat, box, id, cancel }) {
       if (cancel) {
         // 재생 모드: 먼저 띄운 경고가 검증에서 탈락 → 알림 목록과 화면 박스에서 지움
@@ -1299,6 +1348,7 @@ const PAGES = {
         id,
       };
       alerts.unshift(alert);
+      showWarning(alert);
       if (!panelOpen) unread += 1;
 
       state = SV.update((s) => (s.session.alerts = alerts));
@@ -1390,6 +1440,8 @@ const PAGES = {
         await new Promise((r) => setTimeout(r, 700)); // 마지막 알림 받기
       }
       stopDetector();
+      clearTimeout(warningTimer);
+      $("warning").hidden = true;
       stopClock();
       if (replay) video.pause();
       await stopRecording();
