@@ -1292,7 +1292,10 @@
         .map((r) => {
           const cells = BEHAVIORS.map((b) => {
             const n = r.counts[b.key];
-            return `<span class="${n ? "" : "log-zero"}">${n}</span>`;
+            // 12/17: 점수에 많이 보탠 행동이 눈에 띄게 — 이 행동 점수 10점 이상 빨강, 5~9점 주황
+            const p = behaviorPoints(b, n);
+            const cls = !n ? "log-zero" : p >= 10 ? "log-hi" : p >= 5 ? "log-mid" : "";
+            return `<span class="${cls}"${n ? ` title="${esc(b.label)} ${n}회 → ${p}점"` : ""}>${n}</span>`;
           }).join("");
           return `<div class="divider"></div><div class="tr"><div>
               <span>${esc(r.room)}</span><span class="seat">${esc(r.seat)}</span><span>${esc(r.name)}</span><span>${esc(r.examNo)}</span>${cells}<span class="log-total">${r.total}점</span>

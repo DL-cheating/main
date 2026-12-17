@@ -174,6 +174,27 @@
       color: #b4bac2;
     }
 
+    /* 점수에 많이 보탠 행동 (12/17): 이 행동 점수 10점 이상 / 5~9점 */
+    .log-hi,
+    .log-mid {
+      justify-self: center;
+      min-width: 28px;
+      padding: 1px 8px;
+      border-radius: 10px;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .log-hi {
+      background: #ffebec;
+      color: #c13332;
+    }
+
+    .log-mid {
+      background: #fff3e0;
+      color: #c26a00;
+    }
+
     .log-total {
       font-weight: 700;
       color: #2862cd;
@@ -601,7 +622,7 @@
               </div>
               <div class="log-rows" data-log-rows></div><!-- 행은 admin.js(renderLog) 가 채움 -->
             </div>
-            <p class="muted-12 log-rule">누적 점수: 두리번거리기·왼쪽 귀·오른쪽 귀·몸 기울기 변화 1회당 1점, 손목 책상 위 X·손 내리고 숙임 1회당 2점, 자리비움·안경유무·쪽지·물건 건네기·휴대폰·종료 후 작성은 1번이라도 있으면 10점</p>
+            <p class="muted-12 log-rule">누적 점수: 두리번거리기·왼쪽 귀·오른쪽 귀·몸 기울기 변화 1회당 1점, 손목 책상 위 X·손 내리고 숙임 1회당 2점, 자리비움·안경유무·쪽지·물건 건네기·휴대폰·종료 후 작성은 1번이라도 있으면 10점 · 숫자 색: <span class="log-hi">빨강</span> 이 행동으로 10점 이상, <span class="log-mid">주황</span> 5~9점</p>
           </div>
 
           <!-- 수험생별 영상 검토: 검토 대상(성적·검토 대상에서 확정) 한 명씩 감지 구간 영상 확인 -->
