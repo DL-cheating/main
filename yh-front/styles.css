@@ -1659,6 +1659,17 @@ video.webcam-full__video {
 .alert-item__seat { top: 42.5px; left: 4px; }
 .alert-item__name { top: 42.5px; left: 43px; }
 .alert-item__no { top: 42.5px; left: 92px; }
+/* 재생 모드: 3줄 = 영상 시각 · 판정 모델 · 이유 (머리 위 표시는 4초 뒤 사라지므로 목록에서 확인) */
+.alert-item--why { height: 82px; }
+.alert-item__why {
+  top: 63.5px;
+  left: 4px;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9px;
+  opacity: 0.75;
+}
 
 .alert-panel__empty {
   position: absolute;

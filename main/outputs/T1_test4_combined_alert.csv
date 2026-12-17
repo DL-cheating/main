@@ -2,8 +2,6 @@
 T1_test4,D02,looking_around,0.0,0.7,sj,sj #3 final_v4,0.7
 T1_test4,D01,looking_around,3.3,5.7,sj,sj #1 final_v4,4.0
 T1_test4,D05,ear_touch,5.2,11.6,cj,right_ear (검증 0.41) / 확정 12.2초,6.0
-T1_test4,D03,glasses_off,6.0,8.0,sy,자리추적 1->0,8.0
-T1_test4,D04,glasses_off,6.0,8.0,sy,자리추적 1->0,8.0
 T1_test4,D04,ear_touch,9.1,9.8,cj,left_ear (검증 0.33) / 확정 10.4초,10.0
 T1_test4,D03,tilt,13.6,15.2,cj,shift_left / 확정 17.3초,14.6
 T1_test4,D01,looking_around,13.7,15.0,sj,sj #1 final_v4,14.3
@@ -31,12 +29,10 @@ T1_test4,D04,wrist_under_desk,61.9,83.1,jh,jh D04 21.1초,63.9
 T1_test4,D04,tilt,64.6,70.7,cj,bow_deep+shift_left / 확정 72.8초,65.2
 T1_test4,D04,posture_suspect,64.6,70.7,cj+jh,손 책상 아래(61.94556008165117~) + 깊게 숙임(64.58664985257428~),65.2
 T1_test4,D01,tilt,67.0,72.8,cj,lean_left+shift_left / 확정 74.8초,68.8
-T1_test4,D02,glasses_off,67.0,69.0,sy,자리추적 1->0,69.0
 T1_test4,D01,ear_touch,67.1,67.6,cj,left_ear (검증 0.16) / 확정 68.2초,67.9
 T1_test4,D01,looking_around,71.0,74.4,sj,sj #1 final_v4,71.7
 T1_test4,D04,tilt,75.0,77.2,cj,bow_deep / 확정 79.2초,75.5
 T1_test4,D04,posture_suspect,75.0,77.2,cj+jh,손 책상 아래(61.94556008165117~) + 깊게 숙임(75.03095940122478~),75.5
-T1_test4,D01,glasses_off,78.0,80.0,sy,자리추적 1->0,80.0
 T1_test4,D04,ear_touch,79.0,86.2,cj,right_ear (검증 0.74) / 확정 86.8초,79.8
 T1_test4,D03,tilt,84.0,90.5,cj,lean_right / 확정 92.6초,85.7
 T1_test4,D04,ear_touch,87.8,90.0,cj,right_ear (검증 0.68) / 확정 90.6초,88.6
@@ -53,7 +49,6 @@ T1_test4,D04,tilt,113.0,117.2,cj,shift_right / 확정 119.2초,114.0
 T1_test4,D04,looking_around,113.6,115.0,sj,sj #2 final_v4,114.3
 T1_test4,D02,ear_touch,114.0,114.4,cj,right_ear (검증 0.25) / 확정 115.0초,114.9
 T1_test4,D05,tilt,117.6,118.5,cj,bow_deep / 확정 120.5초,118.1
-T1_test4,D02,wrist_under_desk,124.4,126.8,jh,jh D02 2.4초,126.3
 T1_test4,D04,wrist_under_desk,125.8,131.1,jh,jh D04 5.3초,127.7
 T1_test4,D02,looking_around,129.0,132.7,sj,sj #3 final_v4,129.7
 T1_test4,D02,tilt,134.8,152.9,cj,bow_deep / 확정 155.0초,135.3
@@ -63,6 +58,7 @@ T1_test4,D01,ear_touch,146.2,146.6,cj,left_ear (검증 0.21) / 확정 147.8초,1
 T1_test4,D05,looking_around,146.3,149.0,sj,sj #5 final_v4,147.0
 T1_test4,D05,looking_around,151.7,152.7,sj,sj #5 final_v4,152.3
 T1_test4,D03,tilt,163.5,172.0,cj,shift_left+lean_left / 확정 174.1초,164.6
+T1_test4,D03,passing_suspect,163.9,172.0,cj,옆으로 기울며 팔 뻗음 (shift_left+lean_left / 확정 174.),164.5
 T1_test4,D03,looking_around,168.7,170.4,sj,sj #4 final_v4,169.3
 T1_test4,D01,wrist_under_desk,169.0,176.2,jh,jh D01 7.2초,171.0
 T1_test4,D05,wrist_under_desk,172.4,176.2,jh,jh D05 3.8초,174.3

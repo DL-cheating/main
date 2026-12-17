@@ -203,6 +203,30 @@ def main():
         combo = posture_suspect(events)
         print(f"[합친 경고] 손 내리고 숙임 {len(combo)}건")
         events += combo
+    if "cj" in mods:                                  # 물건 건네기 의심: 옆으로 기울며 그쪽으로 팔 뻗음 (adapters/combo.py)
+        from adapters.combo import passing_suspect
+        ps = passing_suspect(events, cj.frames)
+        print(f"[합친 경고] 옆으로 기울며 팔 뻗음(물건 건네기 의심) {len(ps)}건")
+        events += ps
+    if "sj" in mods and "cj" in mods:                 # 휴대폰은 확인 신호가 있을 때만 (adapters/combo.py phone_confirm)
+        from adapters.combo import phone_confirm, phone_seen
+        seen = phone_seen(name, cj.frames)
+        if seen is None:
+            print("[휴대폰 확인] 휴대폰 검출 결과 없음 (phone_detect.py 먼저) → sj 휴대폰 그대로")
+        else:
+            events, nd = phone_confirm(events, seen)
+            print(f"[휴대폰 확인] 손에 든 휴대폰 검출 {len(seen)}번 / 확인 안 된 sj 휴대폰 {nd}건 뺌")
+    if "cj" in mods:                                  # 자리비움은 일어나서 나간 경우만 (숙여서 안 보인 것 제외)
+        from adapters.combo import absent_needs_standing
+        events, na = absent_needs_standing(events, cj.frames)
+        print(f"[자리비움 확인] 일어선 흔적 없이 사라진 자리비움 {na}건 뺌")
+        from adapters.combo import standing_suppress
+        events, ns = standing_suppress(events, cj.frames)
+        print(f"[일어섬] 일어서 있는 동안 뜬 같은 자리 경고 {ns}건 뺌")
+    from adapters.combo import absent_suppress            # 자리비움 중인 자리의 다른 경고는 빼거나 취소
+    n0 = len(events)
+    events, absent_cancel = absent_suppress(events)
+    print(f"[자리비움 정리] 비어 있는 자리의 다른 경고 {n0 - len(events)}건 뺌 (그중 이미 떠서 취소 {len(absent_cancel)}건)")
     events.sort(key=lambda e: (e["start_sec"], e["seat_id"] or "~"))
 
     paths.OUTPUTS.mkdir(parents=True, exist_ok=True)
@@ -217,8 +241,11 @@ def main():
 
     # 실시간 경고 중 나중에 취소된 것 (cj: 시작 때 경고했지만 끝나고 검증 탈락) — 채점용 결과와 따로 저장
     cancelled = [c for k, a in [("cj", cj)] + others if "cj" in mods or k != "cj" for c in getattr(a, "cancelled", [])]
+    cancelled += absent_cancel
+    cout = paths.OUTPUTS / f"{name}_combined{args.out_suffix}_cancelled.csv"
+    if not cancelled and cout.exists():
+        cout.unlink()                                  # 지난 실행의 취소 목록이 남아 서버가 옛 경고를 띄우지 않게
     if cancelled:
-        cout = paths.OUTPUTS / f"{name}_combined{args.out_suffix}_cancelled.csv"
         with open(cout, "w", newline="", encoding="utf-8-sig") as fp:
             wr = csv.DictWriter(fp, fieldnames=COLUMNS)
             wr.writeheader()

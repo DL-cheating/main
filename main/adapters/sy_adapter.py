@@ -225,14 +225,14 @@ class SyExamEndWriting:
     자리마다 필기(1) 판정이 min_sec 초 이상 쌓이면 writing_after_end. 실시간에서는 프론트 '시험 종료' 버튼이 exam_end.
     """
 
-    def __init__(self, exam_end, window=5.0, every=0.2, warmup=2.0, min_sec=1.0):
+    def __init__(self, exam_end, window=5.0, every=0.2, warmup=2.0, min_sec=1.0, pred=None):
         import cv2
         from test_writing_efficientnet import WebcamWritingPredictor, latest_checkpoint
         cv2.setNumThreads(1)
         ckpt = latest_checkpoint(require_grip=True)
         if ckpt is None:
             raise FileNotFoundError("sy 필기 체크포인트(efficientnet_b0.pt + 손 판정 모델)를 찾을 수 없습니다")
-        self.ckpt, self.pred = ckpt, WebcamWritingPredictor(ckpt)
+        self.ckpt, self.pred = ckpt, pred or WebcamWritingPredictor(ckpt)   # pred: 미리 불러 둔 모델 (서버가 시험 시작 때 준비)
         self.end, self.window, self.every, self.warmup, self.min_sec = exam_end, window, every, warmup, min_sec
         self.last_t = -1e9
         self.seen, self.hits, self.first = Counter(), Counter(), {}
@@ -253,6 +253,10 @@ class SyExamEndWriting:
             if lab == 1:
                 self.hits[sid] += 1
                 self.first.setdefault(sid, t)
+
+    def ready(self):
+        """지금까지 필기가 min_sec 초 이상 쌓인 자리 (실시간 알림용: 쌓이는 즉시 경고). close 와 같은 기준"""
+        return [sid for sid in sorted(self.seen) if self.hits[sid] * self.every >= self.min_sec]
 
     def close(self):
         print(f"[종료 후 필기] 종료 {self.end:.1f}초부터 {self.window:.0f}초, {self.every}초마다 판정 (자리: 필기/관측)")

@@ -490,6 +490,28 @@
       const saved = localStorage.getItem(CODES_KEY);
       if (saved) codes = JSON.parse(saved);
       DATA = { exams: list, byId: Object.fromEntries(list.map((x) => [x.examId, x])), rosters, codes, progress, scores, reports, events };
+      // [백엔드 연결] main/server.py 로 열었을 때: 감독관 화면이 실제로 남긴 행동 기록(main/logs)을
+      //   더미와 따로 '실제 기록' 시험으로 추가 (12/17: 더미는 그대로 두고 우리 기록을 따로 봄)
+      //   GET /api/exams/events → [{ examId, startedAt, endedAt, events: [{ time, behavior, seat, name, examNo, room }], files }]
+      //   추가되는 시험 = 원래 시험을 복사하고 examId 에 '-live', 제목에 '· 실제 기록'. 명단·진행 현황도 원래 시험 것을 복사
+      //   서버 없이 파일로 열면 실패 → 더미만
+      return fetch("/api/exams/events", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : []))
+        .catch(() => [])
+        .then((live) => {
+          if (!Array.isArray(live)) return;
+          live.forEach((e) => {
+            const base = DATA.byId[e.examId];
+            if (!base || !(e.events || []).length) return;
+            const id = `${e.examId}-live`;
+            const exam = { ...base, examId: id, title: `${base.title} · 실제 기록`, live: true };
+            DATA.exams.splice(DATA.exams.indexOf(base) + 1, 0, exam);
+            DATA.byId[id] = exam;
+            DATA.rosters = DATA.rosters.concat(DATA.rosters.filter((r) => r.examId === e.examId).map((r) => ({ ...r, examId: id })));
+            DATA.progress = DATA.progress.concat(DATA.progress.filter((r) => r.examId === e.examId).map((r) => ({ ...r, examId: id })));
+            DATA.events = DATA.events.concat([{ ...e, examId: id }]);
+          });
+        });
     });
   }
 
@@ -1220,6 +1242,12 @@
     { key: "earR", label: "오른쪽 귀", per: 1 },
     { key: "tilt", label: "몸 기울기 변화", per: 1 },
     { key: "wrist", label: "손목 책상 위 X", per: 2 },
+    // 12/17 백엔드 연결로 추가 (더미 기록에는 없는 행동 → 더미 점수는 그대로)
+    { key: "note", label: "쪽지", once: 10 },
+    { key: "pass", label: "물건 건네기", once: 10 },
+    { key: "phone", label: "휴대폰", once: 10 },
+    { key: "write", label: "종료 후 작성", once: 10 },
+    { key: "posture", label: "손 내리고 숙임", per: 2 },
   ];
   const behaviorPoints = (b, n) => (b.once ? (n > 0 ? b.once : 0) : n * b.per);
   // [백엔드] 원본 기록 → GET /api/exams/{examId}/events 결과로 교체
@@ -1561,7 +1589,7 @@
         });
         const fresh = fetch("../dummy/progress/progress.json", { cache: "no-store" })
           .then((res) => res.json())
-          .then((list) => (DATA.progress = list))
+          .then((list) => (DATA.progress = list.concat(DATA.progress.filter((r) => String(r.examId).endsWith("-live")))))   // 실제 기록 시험 유지
           .catch(() => {});
         Promise.all([spun, fresh]).then(() => {
           btn.classList.remove("is-spinning");
@@ -1786,11 +1814,12 @@
     String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
   function renderSeatChart(el, students) {
-    const cols = [...new Set(students.map((s) => s.seat[0]))].sort();
+    // 교사 시점 (12/17, 감독관 앱과 같게): 교탁이 아래, 1번 줄이 교탁 쪽, 열은 D C B A
+    const cols = [...new Set(students.map((s) => s.seat[0]))].sort().reverse();
     const rows = Math.max(...students.map((s) => Number(s.seat.slice(1))));
     const bySeat = Object.fromEntries(students.map((s) => [s.seat, s]));
     let cells = "";
-    for (let r = 1; r <= rows; r++) {
+    for (let r = rows; r >= 1; r--) {
       for (const c of cols) {
         const st = bySeat[c + r];
         cells += st
@@ -1803,9 +1832,9 @@
     }
     el.style.setProperty("--seat-cols", cols.length);
     el.innerHTML = `
-      <div class="seat-chart__front">교탁</div>
       <div class="seat-chart__cols">${cols.map((c) => `<span>${esc(c)}</span>`).join("")}</div>
-      <div class="seat-chart__grid">${cells}</div>`;
+      <div class="seat-chart__grid">${cells}</div>
+      <div class="seat-chart__front">교탁</div>`;
   }
 
   function bindSeatCharts() {

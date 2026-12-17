@@ -161,6 +161,7 @@ class SjAdapter:
                 continue
             v = self.votes.get(p.id)
             sid = v.most_common(1)[0][0] if v else None
+            share = v.most_common(1)[0][1] / sum(v.values()) if v else 0.0   # 자리 투표에서 1등 비율 (겹침 정리 때 씀)
             for i, ev in enumerate(p.tracker.close()):      # sj 마감 규칙: 열린 구간의 끝 = 마지막으로 보인 시각
                 if i not in self.confirmed[p.id]:
                     self.unconfirmed += 1
@@ -174,8 +175,29 @@ class SjAdapter:
                     alert = max(alert, ev["start"] + PHONE_MIN_SEC)
                 out.append(dict(seat_id=sid, behavior=BEHAVIOR[ev["label"]], start_sec=ev["start"], end_sec=end,
                                 module=MODULE, detail=f"sj #{p.id} {self.model}",
-                                alert_sec=alert))
+                                alert_sec=alert, _share=share))
+        out = self._merge_overlaps(out)
         if self.signals is not None:
             print(f"[sj] 신호로 확정 안 된 경고 {self.unconfirmed}건은 뺌")
         print(f"[sj] {PHONE_MIN_SEC:.0f}초 안 된 휴대폰 경고 {self.short_phone}건은 뺌")
+        print(f"[sj] 겹친 사람에게 같은 시각으로 뜬 경고 {self.merged}건은 하나로 합침")
         return out
+
+    def _merge_overlaps(self, out):
+        """같은 행동이 시작·끝까지 똑같이(0.1초 단위) 여러 자리에 뜨면 하나만 (12/17 사용자 요청).
+        앞뒤로 겹쳐 앉은 두 사람의 박스가 겹쳐 sj 가 같은 장면을 두 사람 판정에 다 쓴 경우 (test3 D03·D05 휴대폰).
+        남길 자리 = sj 사람 번호가 그 자리로 가장 꾸준히 맞춰진 쪽 (자리 투표 1등 비율)"""
+        groups = defaultdict(list)
+        for e in out:
+            groups[(e["behavior"], round(e["start_sec"], 1), round(e["end_sec"], 1))].append(e)
+        keep, self.merged = [], 0
+        for g in groups.values():
+            if len({e["seat_id"] for e in g}) > 1:
+                best = max(g, key=lambda e: e["_share"])
+                self.merged += len(g) - 1
+                others = ", ".join(sorted(str(e["seat_id"]) for e in g if e is not best))
+                g = [dict(best, detail=best["detail"] + f" / 같은 시각 {others} 와 합침")]
+            keep += g
+        for e in keep:
+            e.pop("_share", None)
+        return keep

@@ -67,3 +67,40 @@ class SeatLayout:
             if sid in movers and name not in taken:
                 out[sid] = name; taken.add(name); movers.remove(sid)
         return out
+
+    def assign_present(self, boxes, W, H, present):
+        """{자리: 사람 박스} → {자리: 좌석}, 감독관이 입실 체크한 좌석에만 1:1 로 (12/17 사용자 요청: 사람이 아니라 자리 기준).
+        영상 속 사람마다 좌석 칸 좌표(열·줄 단위)를 구하고, 입실 좌석 칸 중심까지 거리 제곱 합이 가장 작은 짝을 고름.
+        카메라 각도·좌석 영역 설정이 조금 달라 한 줄씩 밀려 보여도 감독관이 본 좌석으로 붙음.
+        입실 좌석보다 사람이 많으면 남는 사람은 예전 방식(assign) 좌석"""
+        from itertools import permutations
+        nc, nr = len(self.cols), len(self.rows)
+        cell = {f"{c}{r}": (i + 0.5, j + 0.5) for i, c in enumerate(self.cols) for j, r in enumerate(self.rows)}
+        seats = [s for s in sorted(present) if s in cell]
+        pos = {}
+        for sid, (x1, y1, x2, y2) in ((k, b[:4]) for k, b in boxes.items()):
+            u, v = apply(self.Hinv, (x1 + x2) / 2 / W, (y1 + BODY_Y * (y2 - y1)) / H)
+            pos[sid] = (u * nc, v * nr)
+        out = self.assign(boxes, W, H)
+        people = sorted(pos)
+        if not seats or not people or len(people) > 8:
+            return out
+        d = lambda p, s: (pos[p][0] - cell[s][0]) ** 2 + (pos[p][1] - cell[s][1]) ** 2
+        best = None
+        if len(people) <= len(seats):
+            for perm in permutations(seats, len(people)):
+                c = sum(d(p, s) for p, s in zip(people, perm))
+                if best is None or c < best[0]:
+                    best = (c, dict(zip(people, perm)))
+        else:
+            for perm in permutations(people, len(seats)):
+                c = sum(d(p, s) for p, s in zip(perm, seats))
+                if best is None or c < best[0]:
+                    best = (c, dict(zip(perm, seats)))
+        taken = set(best[1].values())
+        for p in people:
+            if p not in best[1] and out.get(p) in taken:
+                out[p] = None                       # 남는 사람이 입실 좌석과 겹치면 좌석 없음
+        out.update(best[1])
+        return out
+

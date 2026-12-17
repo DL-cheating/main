@@ -64,7 +64,7 @@
        행은 8개까지 보임: 8행 × 40 + 행 사이 구분선 7 = 327 (머리글 바로 아래 구분선은 없음)
        가로 스크롤바가 생기면 그 높이(--sbh)만큼 더해서 8행이 그대로 보이게 함 */
     .log-table {
-      --tw: 996px; /* 표 내용 최소 폭: 이보다 좁으면 가로 스크롤 */
+      --tw: 1380px; /* 표 내용 최소 폭: 이보다 좁으면 가로 스크롤 */
       overflow: hidden;
     }
 
@@ -103,7 +103,7 @@
     .log-table .thead > div,
     .log-table .tr > div {
       display: grid;
-      grid-template-columns: 64px 40px 72px 92px repeat(7, minmax(56px, 1fr)) 64px; /* 이름 한글 5자 · 수험번호 10자리까지 */
+      grid-template-columns: 64px 40px 72px 92px repeat(12, minmax(56px, 1fr)) 64px; /* 이름 한글 5자 · 수험번호 10자리까지 */
       column-gap: 8px;
       align-items: center;
       padding: 11px 22px;
@@ -591,12 +591,17 @@
                   <span>오른쪽 귀</span>
                   <span>몸 기울기 변화</span>
                   <span>손목 책상 위 X</span>
+                  <span>쪽지</span>
+                  <span>물건 건네기</span>
+                  <span>휴대폰</span>
+                  <span>종료 후 작성</span>
+                  <span>손 내리고 숙임</span>
                   <span>누적 점수</span>
                 </div>
               </div>
               <div class="log-rows" data-log-rows></div><!-- 행은 admin.js(renderLog) 가 채움 -->
             </div>
-            <p class="muted-12 log-rule">누적 점수: 두리번거리기·왼쪽 귀·오른쪽 귀·몸 기울기 변화 1회당 1점, 손목 책상 위 X 1회당 2점, 자리비움·안경유무는 1번이라도 있으면 10점</p>
+            <p class="muted-12 log-rule">누적 점수: 두리번거리기·왼쪽 귀·오른쪽 귀·몸 기울기 변화 1회당 1점, 손목 책상 위 X·손 내리고 숙임 1회당 2점, 자리비움·안경유무·쪽지·물건 건네기·휴대폰·종료 후 작성은 1번이라도 있으면 10점</p>
           </div>
 
           <!-- 수험생별 영상 검토: 검토 대상(성적·검토 대상에서 확정) 한 명씩 감지 구간 영상 확인 -->

@@ -19,8 +19,10 @@
 API
     GET  /api/status                        준비 상태, 영상 이름·길이
     GET  /api/video                         재생할 녹화 영상 (Range 지원)
-    POST /api/exam/start {t, students, seatMap}   시험 시작 (t = 영상 시각)
+    POST /api/exam/start {t, students, seatMap, examId, room}   시험 시작 (t = 영상 시각)
     POST /api/exam/end   {t}                시험 종료 → 종료 후 작성 계산 시작
+    GET  /api/exams/events                  관리자 '전체 기록' 용 시험별 기록 [{examId, startedAt, endedAt, events:[{time, behavior, seat, name, examNo, room}]}]
+    GET  /api/exams/{examId}/events(.csv)   그 시험 하나 (.csv = 원본 기록 파일)   ※ main/logs → admin_log.py
     GET  /api/events?until=초&now=초        until 까지 나온 감지 [{id, seat, action, behavior, t, end, module, box}]
                                             (프론트는 몇 초 앞까지 미리 받아 영상 시각에 맞춰 표시, 기록 파일은 now 까지만)
 """
@@ -47,15 +49,16 @@ import paths  # noqa: E402
 
 paths.add_paths()
 from front_seats import SeatLayout  # noqa: E402
+from admin_log import admin_events  # noqa: E402  (관리자 '전체 기록' 형식으로 바꾸기)
 
 FRONT = paths.PROJECT / "yh-front"
 LOGS = Path(__file__).resolve().parent / "logs"
-LOG_COLS = ["기록시각", "구분", "시험", "좌석", "수험번호", "이름", "안경", "행동", "영상시각(초)", "행동 시작(초)", "행동 끝(초)", "모듈", "상세"]
+LOG_COLS = ["기록시각", "구분", "시험", "좌석", "수험번호", "이름", "안경", "행동", "영상시각(초)", "행동 시작(초)", "행동 끝(초)", "모듈", "상세", "고사실", "행동코드"]
 # 행동 이름은 프론트(yh-front script.js WARNING_ACTIONS) 와 같게 — 같아야 경고 카드가 뜸 (12/17)
 ACTION = {"ear_touch": "귀 만지기", "tilt": "몸 기울기", "glasses_on": "안경 착용", "glasses_off": "안경 벗음",
-          "absent": "자리 비움", "wrist_under_desk": "손 책상 아래", "note": "쪽지 사용", "passing": "물건 건네기",
+          "absent": "자리 비움", "wrist_under_desk": "손 책상 아래", "note": "쪽지 사용 의심", "passing": "물건 건네기",
           "looking_around": "두리번거리기", "phone_use": "휴대폰 사용", "writing_after_end": "종료 후 작성",
-          "posture_suspect": "손 내리고 숙임 (휴대폰 등 의심)"}
+          "posture_suspect": "손 내리고 숙임 (휴대폰 등 의심)", "passing_suspect": "물건 건네기 의심"}
 
 
 def alert_of(r):
@@ -77,6 +80,9 @@ class Replay:
             pass
         A.name, A.video, A.stride = name, "", 3
         self.name, self.video, stride, ans = RV.find_video(A)
+        if not self.video.exists():                         # 다른 PC: 영상은 저장소에 없으므로 따로 받아 이 위치에 둬야 함
+            sys.exit(f"[재생] 영상이 없습니다: {self.video}\n"
+                     f"       이 위치에 '{self.video.name}' 을 두고 다시 실행하세요 (영상 없이 결과만 보려면 run_video.py --cache-only)")
         c = cv2.VideoCapture(str(self.video))
         self.W, self.H, self.fps = c.get(cv2.CAP_PROP_FRAME_WIDTH), c.get(cv2.CAP_PROP_FRAME_HEIGHT), c.get(cv2.CAP_PROP_FPS)
         self.duration = c.get(cv2.CAP_PROP_FRAME_COUNT) / self.fps
@@ -112,25 +118,27 @@ class Replay:
         self.lock = threading.Lock()
         self.session = None
         self.writing_pred = None
+        self.wlock = threading.Lock()
 
     def cj_rows(self, i):
         k = bisect.bisect_right(self.cj_idx, i) - 1
         return self.cj.frames[self.cj_idx[k]][1] if k >= 0 else []
 
     # ------------------------------------------------------------ 시험
-    def _log(self, kind, seat="", action="", t="", end="", module="", detail="", start=""):
+    def _log(self, kind, seat="", action="", t="", end="", module="", detail="", start="", code=""):
         s = self.session
         st = s["students"].get(seat, {})
         row = [datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), kind, s["exam"], seat, st.get("examNo", ""),
                st.get("name", ""), ("O" if st.get("glasses") else "") if st else "", action,
                f"{t:.1f}" if t != "" else "", f"{start:.1f}" if start != "" else "",
-               f"{end:.1f}" if end != "" else "", module, detail]
+               f"{end:.1f}" if end != "" else "", module, detail, s.get("room", ""), code]
         with open(s["log"], "a", encoding="utf-8-sig", newline="") as f:
             csv.writer(f).writerow(row)                     # 줄마다 바로 저장 → 시험 중에도 열어볼 수 있음
 
-    def start(self, t, students, seat_map, exam=""):
+    def start(self, t, students, seat_map, exam="", room=""):
         lay = SeatLayout(seat_map)
-        to_front = lay.assign(self.boxes, self.W, self.H)  # 같은 칸에 두 명이면 가까운 빈 칸으로 나눔
+        present_seats = {s["seat"] for s in students if s.get("present")}
+        to_front = lay.assign_present(self.boxes, self.W, self.H, present_seats)   # 입실 체크한 좌석에 1:1 (12/17)
         present = {s["seat"] for s in students if s.get("present")}
         glasses = {s["seat"] for s in students if s.get("present") and s.get("glasses")}
         LOGS.mkdir(exist_ok=True)
@@ -141,11 +149,12 @@ class Replay:
             csv.writer(f).writerow(LOG_COLS)
         with self.lock:
             self.session = dict(start=float(t), end=None, to_front=to_front, present=present, glasses=glasses,
-                                writing=[], writing_status="대기", exam=exam, log=log, logged=set(),
+                                writing=[], writing_status="대기", exam=exam, room=str(room or ""), log=log, logged=set(),
                                 students={s["seat"]: s for s in students if s.get("present")})
             for seat in sorted(present):
                 self._log("입실", seat, t=float(t))
             self._log("시험 시작", t=float(t), detail=f"영상 {self.name}")
+        threading.Thread(target=self._writing_model, daemon=True).start()   # 종료 후 작성 모델을 미리 불러 둠
         judged = {k: v for k, v in to_front.items() if v in present}
         print(f"[시험 시작] 영상 {t:.1f}초, 자리 → 좌석 {to_front}, 판별 {sorted(judged.values())}, 안경 {sorted(glasses)}")
         return dict(ok=True, seats=to_front, judged=sorted(judged.values()), glasses=sorted(glasses))
@@ -160,16 +169,39 @@ class Replay:
         threading.Thread(target=self._writing, args=(float(t),), daemon=True).start()
         return dict(ok=True)
 
+    def _writing_model(self):
+        """sy 필기 모델은 한 번만 불러 씀. 시험 시작 때 미리 불러 두어 '시험 종료' 뒤 바로 판정 (12/17 요청)"""
+        with self.wlock:
+            if self.writing_pred is None:
+                from adapters.sy_adapter import SyExamEndWriting
+                self.writing_pred = SyExamEndWriting(0.0).pred
+            return self.writing_pred
+
+    def _push_writing(self, end, rows):
+        """종료 후 작성 경고를 세션에 넣고 기록 파일에 바로 적음 (자리마다 1초 쌓이는 즉시 → 프론트가 다음 조회 때 경고)"""
+        s = self.session
+        if not s or s["end"] != end:
+            return
+        have = {r["seat_id"] for r in s["writing"]}
+        for r in rows:
+            if r["seat_id"] in have:
+                continue
+            r = dict(r, start_sec=f"{r['start_sec']:.1f}", end_sec=f"{r['end_sec']:.1f}", alert_sec=f"{r['alert_sec']:.1f}")
+            s["writing"].append(r)
+            seat = s["to_front"].get(r["seat_id"])
+            if seat in s["present"]:
+                e = self._event(r, seat)
+                if e["id"] not in s["logged"]:
+                    s["logged"].add(e["id"])
+                    self._log("감지", e["seat"], e["action"], e["t"], e["end"], e["module"], e["detail"], e["start"], e["behavior"])
+
     def _writing(self, end):
         import cv2
-        from adapters.sy_adapter import SyExamEndWriting
+        from adapters.sy_adapter import MODULE as SY, SyExamEndWriting
         t0 = time.time()
         try:
-            w = SyExamEndWriting(end)
-            if self.writing_pred is None:
-                self.writing_pred = w.pred
-            else:
-                w.pred = self.writing_pred                  # 모델은 한 번만 불러옴
+            # warmup 0: 종료 전 2초 미리 보기를 빼도 판정이 같음 (5인 영상 178.5초·74.8초 종료로 확인) → 첫 경고가 약 9초 빨라짐
+            w = SyExamEndWriting(end, warmup=0.0, pred=self._writing_model())
             c = cv2.VideoCapture(str(self.video))
             i = max(0, int((end - w.warmup) * self.fps) - 1)
             c.set(cv2.CAP_PROP_POS_FRAMES, i)
@@ -182,6 +214,12 @@ class Replay:
                     break
                 if w.wants(tt):
                     w.update(tt, frame, self.cj_rows(i))
+                    now = [dict(seat_id=sid, behavior="writing_after_end", start_sec=w.first[sid], end_sec=tt, alert_sec=tt,
+                                module=SY, detail=f"종료 후 필기 {w.hits[sid]}/{w.seen[sid]}회 (1초 쌓여 바로 경고)")
+                           for sid in w.ready()]
+                    if now:
+                        with self.lock:
+                            self._push_writing(end, now)
                 i += 1
             c.release()
             res = w.close()
@@ -190,19 +228,9 @@ class Replay:
             res, status = [], f"실패: {e}"
         with self.lock:
             if self.session and self.session["end"] == end:
-                self.session["writing"] = [dict(r, start_sec=f"{r['start_sec']:.1f}", end_sec=f"{r['end_sec']:.1f}",
-                                                alert_sec=f"{r['end_sec']:.1f}") for r in res]
+                self._push_writing(end, [dict(r, alert_sec=r["end_sec"]) for r in res])   # 끝까지 본 뒤 기준에 든 나머지 자리
                 self.session["writing_status"] = status
-                # 판정이 끝나는 순간 기록 파일에 바로 적음 (프론트가 촬영 종료로 먼저 끊어도 남도록)
-                s = self.session
-                for r in s["writing"]:
-                    seat = s["to_front"].get(r["seat_id"])
-                    if seat in s["present"]:
-                        e = self._event(r, seat)
-                        if e["id"] not in s["logged"]:
-                            s["logged"].add(e["id"])
-                            self._log("감지", e["seat"], e["action"], e["t"], e["end"], e["module"], e["detail"], e["start"])
-                self._log("종료 후 판정", detail=f"{status}, 종료 후 작성 {len(s['writing'])}건")
+                self._log("종료 후 판정", detail=f"{status}, 종료 후 작성 {len(self.session['writing'])}건")
         print(f"[종료 후 작성] {status}: {[(r['seat_id'], r['start_sec']) for r in res]}")
 
     def events_until(self, until, now=None):
@@ -236,7 +264,7 @@ class Replay:
             for e in out:
                 if e["t"] <= now and e["id"] not in s["logged"]:
                     s["logged"].add(e["id"])
-                    self._log("감지", e["seat"], e["action"], e["t"], e["end"], e["module"], e["detail"], e["start"])
+                    self._log("감지", e["seat"], e["action"], e["t"], e["end"], e["module"], e["detail"], e["start"], e["behavior"])
             return dict(events=out, writing=s["writing_status"], log=s["log"].name)
 
     def _event(self, r, seat):
@@ -298,6 +326,16 @@ def make_handler(rp):
                                            seats=sorted(rp.boxes)))
                 if u.path == "/api/video":
                     return self._file(rp.video, "video/mp4")
+                if u.path == "/api/exams/events":           # 관리자 '전체 기록': 시험별 실제 감지 기록
+                    return self._json(admin_events(LOGS))
+                m = re.fullmatch(r"/api/exams/([^/]+)/events(\.csv)?", unquote(u.path))
+                if m:
+                    ex = next((o for o in admin_events(LOGS) if o["examId"] == m.group(1)), None)
+                    if ex is None:
+                        return self._json(dict(error="이 시험의 기록이 없습니다"), 404)
+                    if m.group(2):                          # 원본 기록 파일 (가장 최근 것)
+                        return self._file(LOGS / ex["files"][-1], "text/csv; charset=utf-8")
+                    return self._json(ex)
                 if u.path == "/api/events":
                     q = parse_qs(u.query)
                     until = float(q.get("until", ["1e9"])[0])
@@ -317,7 +355,7 @@ def make_handler(rp):
             try:
                 d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 if u.path == "/api/exam/start":
-                    return self._json(rp.start(d.get("t", 0), d.get("students", []), d["seatMap"], d.get("examId", "")))
+                    return self._json(rp.start(d.get("t", 0), d.get("students", []), d["seatMap"], d.get("examId", ""), d.get("room", "")))
                 if u.path == "/api/exam/end":
                     return self._json(rp.end(d.get("t", 0)))
                 return self._json(dict(error="없는 주소"), 404)

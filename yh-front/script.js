@@ -138,12 +138,13 @@ function escapeHTML(value) {
    * 칸마다 이름 / 좌석번호 / 수험번호. 반환: { 좌석: 칸 요소 }
    */
   function renderSeatChart(el, students) {
-    const cols = [...new Set(students.map((s) => s.seat[0]))].sort();
+    // 교사 시점 (12/17): 교탁이 아래, 1번 줄이 교탁 쪽, 열은 D C B A — 교탁 쪽 카메라 영상과 같은 방향
+    const cols = [...new Set(students.map((s) => s.seat[0]))].sort().reverse();
     const rows = Math.max(...students.map((s) => Number(s.seat.slice(1))));
     const bySeat = Object.fromEntries(students.map((s) => [s.seat, s]));
 
     let cells = "";
-    for (let r = 1; r <= rows; r++) {
+    for (let r = rows; r >= 1; r--) {
       for (const c of cols) {
         const st = bySeat[c + r];
         cells += st
@@ -157,9 +158,9 @@ function escapeHTML(value) {
 
     el.style.setProperty("--seat-cols", cols.length);
     el.innerHTML = `
-      <div class="seat-chart__front">교탁</div>
       <div class="seat-chart__cols">${cols.map((c) => `<span>${escapeHTML(c)}</span>`).join("")}</div>
-      <div class="seat-chart__grid">${cells}</div>`;
+      <div class="seat-chart__grid">${cells}</div>
+      <div class="seat-chart__front">교탁</div>`;
 
     return Object.fromEntries(
       [...el.querySelectorAll(".seat[data-seat]")].map((n) => [n.dataset.seat, n])
@@ -631,11 +632,15 @@ function escapeHTML(value) {
    * 감지기 시작. phase: "during" | "after"
    * onDetect({ action, faceIndex }) 를 호출하도록 백엔드 연결 시 구현 / 반환: 정지 함수
    */
+  const seenIds = new Set();
+
   function start(phase, getFaceCount, onDetect, opts = {}) {
     if (!opts.replay) return () => {};
     // 녹화 영상 재생 모드: 지금 영상 시각까지 나온 감지만 받음 (실시간처럼 미래는 안 봄) → 처음 보는 것만 알림
     const video = opts.video;
-    const seen = new Set();
+    // 이미 띄운 경고는 '시험 종료'로 감지를 다시 시작해도 또 띄우지 않음 (새 시험 시작 때만 비움)
+    if (phase === "during") seenIds.clear();
+    const seen = seenIds;
     let running = true;
     const poll = async () => {
       if (!running) return;
@@ -645,7 +650,7 @@ function escapeHTML(value) {
         (d.events || []).forEach((e) => {
           if (seen.has(e.id)) return;
           seen.add(e.id);
-          onDetect({ action: e.action, faceIndex: -1, seat: e.seat, box: e.box, t: e.t, id: e.id, cancel: e.cancel });
+          onDetect({ action: e.action, faceIndex: -1, seat: e.seat, box: e.box, t: e.t, id: e.id, cancel: e.cancel, module: e.module, detail: e.detail });
         });
       } catch (e) {}
       if (running) setTimeout(poll, 300);
@@ -1288,7 +1293,9 @@ const PAGES = {
 
     /* ---------- 경고 카드 ---------- */
     // 이 행동일 때만 카드를 띄움 (다른 행동은 알림 목록·박스에만)
-    const WARNING_ACTIONS = ["종료 후 작성", "쪽지 사용", "물건 건네기", "휴대폰 사용", "두리번거리기"];
+    // 12/17: 두리번거리기·물건 건네기는 카드에서 뺌 (오탐이 많아 알림 목록·머리 위에만)
+    // 쪽지는 시험지 든 것 등과 구분이 약해 "의심"으로 표시 (12/17)
+    const WARNING_ACTIONS = ["종료 후 작성", "쪽지 사용 의심", "휴대폰 사용"];
     let warningTimer = null;
 
     function showWarning({ action, seat, name, examNo }) {
@@ -1311,7 +1318,7 @@ const PAGES = {
       setInterval(next, FLAG_MS);
     }
 
-    function onDetect({ action, faceIndex, seat, box, id, cancel }) {
+    function onDetect({ action, faceIndex, seat, box, id, cancel, t, module, detail }) {
       if (cancel) {
         // 재생 모드: 먼저 띄운 경고가 검증에서 탈락 → 알림 목록과 화면 박스에서 지움
         const i = alerts.findIndex((a) => a.id === cancel);
@@ -1346,6 +1353,9 @@ const PAGES = {
         name: student.name,
         examNo: student.examNo,
         id,
+        // 재생 모드: 영상 시각·판정 모델·이유 (머리 위 표시는 4초 뒤 사라지므로 목록에서 확인)
+        videoTime: typeof t === "number" ? SV.formatClock(t * 1000) : "",
+        why: [module, detail].filter(Boolean).join(" · "),
       };
       alerts.unshift(alert);
       showWarning(alert);
@@ -1368,12 +1378,13 @@ const PAGES = {
       $("alert-list").innerHTML = alerts
         .map(
           (a) => `
-          <li class="alert-item">
+          <li class="alert-item${a.videoTime ? " alert-item--why" : ""}">
             <span class="alert-item__time">${escapeHTML(a.time)}</span>
             <span class="alert-item__action">${escapeHTML(a.action)}</span>
             <span class="alert-item__seat">${escapeHTML(a.seat)}</span>
             <span class="alert-item__name">${escapeHTML(a.name)}</span>
             <span class="alert-item__no">${escapeHTML(a.examNo)}</span>
+            ${a.videoTime ? `<span class="alert-item__why" title="${escapeHTML(a.why || "")}">영상 ${escapeHTML(a.videoTime)}${a.why ? " · " + escapeHTML(a.why) : ""}</span>` : ""}
           </li>`
         )
         .join("");
@@ -1406,6 +1417,7 @@ const PAGES = {
           const res = await SV_BEHAVIOR.post("/api/exam/start", {
             t: video.currentTime,
             examId,
+            room: state.exam.room, // 관리자 '전체 기록'에서 고사실 구분
             students: state.students,
             seatMap: SV_SEATCAM.getMap(examId, state.students),
           });
