@@ -1290,16 +1290,20 @@
       "beforeend",
       rows
         .map((r) => {
-          const cells = BEHAVIORS.map((b) => {
+          // 12/17: 이 학생 점수에 많이 기여한 행동 순서대로 진하게 (1위 검정·굵게 → 낮은 순위일수록 연하게)
+          // 같은 점수는 같은 순위
+          const pts = BEHAVIORS.map((b) => behaviorPoints(b, r.counts[b.key]));
+          const ranks = [...new Set(pts.filter((p) => p > 0))].sort((a, c) => c - a);
+          const cells = BEHAVIORS.map((b, bi) => {
             const n = r.counts[b.key];
             if (!n) return `<span class="log-zero">0</span>`;
-            // 12/17: 점수에 많이 보탠 행동일수록 진하게 — 이 행동 점수 1점 연한 회색 → 10점 이상 검정·굵게
-            const p = behaviorPoints(b, n);
-            const k = Math.min(p, 10) / 10;
+            const p = pts[bi];
+            const idx = ranks.indexOf(p);
+            const k = ranks.length === 1 ? 1 : 1 - (idx / (ranks.length - 1)) * 0.85;
             const mix = (a, z) => Math.round(a + (z - a) * k);
             const color = `rgb(${mix(150, 17)},${mix(157, 17)},${mix(166, 17)})`;
-            const weight = k >= 1 ? 700 : k >= 0.5 ? 600 : 400;
-            return `<span style="color:${color};font-weight:${weight}" title="${esc(b.label)} ${n}회 → ${p}점">${n}</span>`;
+            const weight = idx === 0 ? 700 : idx === 1 ? 600 : 400;
+            return `<span style="color:${color};font-weight:${weight}" title="${esc(b.label)} ${n}회 → ${p}점 (기여 ${idx + 1}위)">${n}</span>`;
           }).join("");
           return `<div class="divider"></div><div class="tr"><div>
               <span>${esc(r.room)}</span><span class="seat">${esc(r.seat)}</span><span>${esc(r.name)}</span><span>${esc(r.examNo)}</span>${cells}<span class="log-total">${r.total}점</span>
