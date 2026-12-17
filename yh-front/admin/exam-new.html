@@ -13,6 +13,11 @@
       gap: 12px;
       padding: 15px 18px;
     }
+    /* 시험명 칸은 세로로 늘어나지 않게 (.field 의 flex 는 가로 배치용이라, 세로 카드 안에서는 높이가 벌어져 시험지역과 간격이 생김) */
+    html .form-card > .field,
+    html[data-fluid] .form-card > .field {
+      flex: none !important; /* html[data-fluid] .field (flex: 1 1 200px) 보다 우선 */
+    }
   </style>
 </head>
 <body>
@@ -43,7 +48,7 @@
                   </label>
                   <label class="field">
                     <span class="field__label">시험장<em>*</em></span>
-                    <span class="input"><input name="site" value="대구남산고등학교 고사장" required /></span>
+                    <span class="input"><input name="site" value="제14고사장" required /></span>
                   </label>
                 </div>
 
@@ -58,7 +63,7 @@
                   </label>
                   <label class="field">
                     <span class="field__label">시작 시간<em>*</em></span>
-                    <span class="input"><input name="start" value="10:10" required /></span>
+                    <span class="input"><input name="start" value="09:20" required /></span>
                   </label>
                   <label class="field">
                     <span class="field__label">총 소요시간<em>*</em></span>

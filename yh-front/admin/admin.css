@@ -1090,6 +1090,18 @@ html[data-fluid][data-no-exam] .screen__body {
   visibility: hidden;
 }
 
+/* 결시(입실 안 함) = 회색 — 감독관 화면(styles.css .seat--empty)과 같게 */
+.seat-chart .seat--empty {
+  border-color: #d0d0d0;
+  color: #b0b0b0;
+}
+
+.seat-chart .seat--empty > span,
+.seat-chart .seat--empty .seat__exam {
+  border-color: #d0d0d0;
+  background: #e8e8e8;
+}
+
 /* 대상 시험 · 명단 파일 업로드 */
 .target {
   display: flex;
@@ -1885,4 +1897,23 @@ html[data-mode="mobile"] .preview-row > *,
 html[data-mode="mobile"] .detail-roster__list > *,
 html[data-mode="mobile"] .preview-list > * {
   min-width: 0;
+}
+
+/* 수험자 명단: 결시생(입실 안 함)은 회색 글자 */
+.roster-table .tr.is-absent,
+.roster-table .tr.is-absent .cell,
+.roster-table .tr.is-absent .cell-c {
+  color: #b0b0b0;
+}
+
+/* 결시생 행: 회색 글자 (행동 누적 기록 표) */
+.log-table .tr.is-absent,
+.log-table .tr.is-absent span {
+  color: #b0b0b0;
+  font-weight: 400;
+}
+
+/* 결시 배지: 칸 전체로 늘어나지 않고 글자 폭만큼 (이상없음/확인필요 배지와 같은 크기) */
+.log-table .log-absent {
+  justify-self: center;
 }

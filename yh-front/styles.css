@@ -1330,7 +1330,8 @@ html:not(.is-stacked) .camera-check__prev {
   bottom: 20px;
   left: 20px;
   gap: 4px;
-  width: 119px;
+  min-width: 119px; /* 시험장 이름이 길면 내용에 맞춰 가로로 늘어남 */
+  width: auto;
   height: 20px;
   padding: 0 8px;
   font-size: 10px;
@@ -1659,17 +1660,6 @@ video.webcam-full__video {
 .alert-item__seat { top: 42.5px; left: 4px; }
 .alert-item__name { top: 42.5px; left: 43px; }
 .alert-item__no { top: 42.5px; left: 92px; }
-/* 재생 모드: 3줄 = 영상 시각 · 판정 모델 · 이유 (머리 위 표시는 4초 뒤 사라지므로 목록에서 확인) */
-.alert-item--why { height: 82px; }
-.alert-item__why {
-  top: 63.5px;
-  left: 4px;
-  max-width: calc(100% - 8px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 9px;
-  opacity: 0.75;
-}
 
 .alert-panel__empty {
   position: absolute;
@@ -2615,9 +2605,9 @@ html.is-stacked .hint-bubble {
  * 실시간 감지: 행동 경고 카드 (원본 디자인의 0.9배, --u = 원본 1px)
  * ============================================================ */
 .warning {
-  --u: 0.9px;
+  --u: 0.81px; /* 예전 0.9px 의 0.9배 */
   position: absolute;
-  bottom: 12px;
+  top: 50%; /* 화면 정중앙 */
   left: 50%;
   pointer-events: none;
   z-index: 6;
@@ -2627,7 +2617,7 @@ html.is-stacked .hint-bubble {
   gap: calc(50 * var(--u));
   width: calc(394 * var(--u));
   padding: calc(40 * var(--u));
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   border: calc(2 * var(--u)) solid #ef1d1d;
   border-radius: calc(18 * var(--u));
   background: #fff;
@@ -2646,14 +2636,19 @@ html.is-stacked .hint-bubble {
   color: #313131;
   font-size: calc(18 * var(--u));
 }
-.warning__who { display: flex; align-items: center; justify-content: space-between; gap: calc(20 * var(--u)); }
-.warning__seat { width: calc(43 * var(--u)); }
-.warning__name { width: calc(91 * var(--u)); }
-.warning__no { width: calc(136 * var(--u)); }
+/* 경고 문구는 전부 가운데 정렬: 좌석·이름·수험번호도 길이에 상관없이 한 덩어리로 가운데 */
+.warning__body { align-items: center; text-align: center; }
+.warning__who { display: flex; align-items: center; justify-content: center; gap: calc(20 * var(--u)); }
+.warning__seat { min-width: calc(43 * var(--u)); }
+.warning__name { min-width: calc(91 * var(--u)); }
+.warning__no { min-width: calc(136 * var(--u)); }
 
 .warning[hidden] { display: none; }
 
-/* 경고 카드 깜빡임: 1초에 한 번 */
-.warning:not([hidden]) { animation: warn-blink 1s ease-in-out infinite; }
-@keyframes warn-blink { 50% { opacity: 0.25; } }
-@media (prefers-reduced-motion: reduce) { .warning:not([hidden]) { animation: none; } }
+/* 경고 카드: 깜빡임 없이 그대로 나타났다가 2초 뒤 사라짐 (시간은 script.js WARNING_MS) */
+
+/* 종료 화면 캐릭터: 누르면 인증 화면으로 */
+a.end__character {
+  display: block;
+  cursor: pointer;
+}

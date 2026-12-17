@@ -1,4 +1,4 @@
-"""감독관 화면 기록(main/logs/*.csv) → 관리자 화면 '전체 기록' 형식 (yh-front admin.js 의 events.json 과 같은 모양)
+"""감독관이 보낸 데이터(main/uploads/*/*/log_*.json) → 관리자 화면 '전체 기록' 형식 (yh-front admin.js 의 events.json 과 같은 모양)
 
     { examId, startedAt, endedAt, events: [{ time, behavior, seat, name, examNo, room }] }
 
@@ -60,13 +60,52 @@ def read_log(path):
                             video=video, present=present)
 
 
-def admin_events(logs_dir):
-    """시험별 관리자 기록 목록. 같은 시험·고사실은 가장 최근 파일, 고사실이 여러 개면 합침"""
+def _secs(clock):
+    """'HH:MM:SS' → 초 (잘못된 값은 None)"""
+    try:
+        h, m, sec = (int(v) for v in clock.split(":"))
+        return h * 3600 + m * 60 + sec
+    except (ValueError, AttributeError):
+        return None
+
+
+def read_upload(path):
+    """감독관 '데이터 전송'으로 받은 운영 로그(JSON) → (examId, 고사실, 관리자 형식 dict)
+    경고 목록(alerts)이 행동 기록, 학생 목록(students)의 present 가 입실 여부 (입실 안 한 사람 = 결시)"""
+    import datetime
+    import json
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    exam = d.get("supervisor", {}).get("examId", "")
+    room = d.get("exam", {}).get("room", "")
+    ses = d.get("session", {})
+    sent = datetime.datetime.fromisoformat(d["sentAt"].replace("Z", "+00:00")).astimezone()   # 보낸 시각(이 PC 시간대)
+    start = sent - datetime.timedelta(milliseconds=ses.get("elapsedMs", 0))                    # 촬영 시작 시각
+    events = []
+    for a in d.get("alerts", []):
+        label = a.get("action", "")
+        if label.endswith(CANCEL):
+            continue
+        code = LABEL.get(label)
+        key = admin_key(code, a.get("why"))
+        sec = _secs(a.get("time"))
+        if not key or sec is None:
+            continue
+        vt = _secs(a.get("videoTime"))
+        events.append(dict(time=(start + datetime.timedelta(seconds=sec)).strftime("%H:%M:%S"), behavior=key, seat=a.get("seat", ""),
+                           name=a.get("name", ""), examNo=a.get("examNo", ""), room=room, t=float(vt) if vt is not None else None))
+    present = [dict(seat=s["seat"], name=s["name"], examNo=s["examNo"], room=room) for s in d.get("students", []) if s.get("present")]
+    return exam, room, dict(examId=exam, startedAt=start.strftime("%H:%M:%S"), endedAt=sent.strftime("%H:%M:%S"),
+                            events=events, video=ses.get("video", ""), present=present)
+
+
+def admin_events(uploads_dir):
+    """시험별 관리자 기록 목록 — 감독관이 '데이터 전송'으로 보낸 로그만 씀 (보내기 전에는 기록 없음).
+    같은 시험·고사실은 가장 최근에 받은 것, 고사실이 여러 개면 합침"""
     latest = {}
-    for p in sorted(Path(logs_dir).glob("*.csv")):          # 파일 이름이 날짜_시각 → 뒤의 것이 최근
+    for p in sorted(Path(uploads_dir).glob("*/*/log_*.json")):      # 파일 이름이 log_날짜_시각 → 뒤의 것이 최근
         try:
-            exam, room, d = read_log(p)
-        except (KeyError, csv.Error, UnicodeDecodeError):
+            exam, room, d = read_upload(p)
+        except (KeyError, ValueError, OSError):
             continue
         if exam:
             latest[(exam, room)] = (p, d)
@@ -78,7 +117,7 @@ def admin_events(logs_dir):
         o["endedAt"] = max(o["endedAt"], d["endedAt"])
         o["events"] += d["events"]
         o["present"] += d.get("present", [])
-        o["files"].append(p.name)
+        o["files"].append(str(p.relative_to(Path(uploads_dir))))
     for o in out.values():
         o["events"].sort(key=lambda e: e["time"])
     return list(out.values())

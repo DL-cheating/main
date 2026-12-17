@@ -53,7 +53,7 @@
        고사실만 왼쪽 정렬(시안), 나머지는 머리글·내용 모두 가운데 정렬 */
     .blog-row {
       display: grid;
-      grid-template-columns: 46px 20px 40px 40px 60px 43px 43px 37px 46px 65px 69px 38px 52px; /* 확인 칸 = 배지 폭(52) */
+      grid-template-columns: 46px 20px 40px 40px 60px 43px 43px 37px 46px 65px 69px 38px 46px; /* 확인 칸 = 배지 폭(46) */
       justify-content: space-between;
       align-items: center;
       justify-items: center;
@@ -65,6 +65,11 @@
 
     .blog-row > :first-child {
       justify-self: start;
+    }
+
+    /* 누적 점수 ↔ 확인 사이 간격 줄이기 (칸 사이 남는 폭이 고르게 벌어지는 것 중 마지막 칸만 왼쪽으로 당김) */
+    .blog-row > :last-child {
+      margin-left: -10px;
     }
 
     /* 머리글 띠 */
@@ -134,7 +139,9 @@
     /* 확인필요 / 이상없음: 관리자 표와 같은 배지 (눌러서 바꿈) */
     .badge--check,
     .badge--ok {
-      width: 52px;
+      width: 46px;
+      padding-left: 0;
+      padding-right: 0;
       border: 0;
       font-family: inherit;
       cursor: pointer;

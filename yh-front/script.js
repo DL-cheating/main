@@ -190,6 +190,7 @@ function escapeHTML(value) {
     const exam = SV_DATA.EXAMS[sup.examId];
     return {
       code,
+      baseKey: `${sup.examId}|${sup.room || exam.room}`, // 로그인 때의 시험·고사실 (명단이 바뀌었는지 비교용)
       supervisor: sup,
       exam: {
         title: exam.title,
@@ -210,7 +211,25 @@ function escapeHTML(value) {
   function load() {
     try {
       const raw = sessionStorage.getItem(KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const st = JSON.parse(raw);
+        // 그 코드의 시험·고사실이 로그인 이후 바뀌었으면(예: 7고사실로 배정) 저장된 옛 상태를 버리고 새로 만듦
+        try {
+          const sp = SV_DATA.SUPERVISORS[st.code];
+          if (sp && st.baseKey !== `${sp.examId}|${sp.room || SV_DATA.EXAMS[sp.examId].room}`) {
+            const fresh = createState(st.code);
+            save(fresh);
+            return fresh;
+          }
+        } catch (e) {}
+        // 로그인 때 저장해 둔 명단이 낡았을 수 있어 이름·수험번호 등은 현재 명단 값으로 갱신 (입실·안경 표시는 유지)
+        try {
+          const sup = SV_DATA.SUPERVISORS[st.code];
+          const fresh = Object.fromEntries(SV_DATA.rosterOf(sup.examId, sup.room || SV_DATA.EXAMS[sup.examId].room).map((r) => [r.seat, r]));
+          st.students = st.students.map((s) => (fresh[s.seat] ? { ...s, ...fresh[s.seat] } : s));
+        } catch (e) {}
+        return st;
+      }
     } catch (e) {
       /* ignore */
     }
@@ -726,7 +745,7 @@ function escapeHTML(value) {
           onDetect({ action: e.action, faceIndex: -1, seat: e.seat, box: e.box, t: e.t, id: e.id, cancel: e.cancel, module: e.module, detail: e.detail });
         });
       } catch (e) {}
-      if (running) setTimeout(poll, 300);
+      if (running) setTimeout(poll, 100); // 감지가 나온 즉시 경고가 뜨도록 짧게 (예전 300ms)
     };
     poll();
     return () => {
@@ -764,6 +783,33 @@ function escapeHTML(value) {
   }
 
   window.SV_BEHAVIOR = { start, replayStatus, post, writingStatus };
+})();
+
+/* ============================================================
+ * 녹화 파일 보관 (IndexedDB) — 촬영 종료 → 행동 기록 → 데이터 전송 화면으로 넘어가도 파일이 남도록
+ * ============================================================ */
+(function () {
+  const open = () =>
+    new Promise((resolve, reject) => {
+      const r = indexedDB.open("supervision-rec", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("rec");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  const run = async (mode, fn) => {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("rec", mode);
+      const req = fn(tx.objectStore("rec"));
+      tx.oncomplete = () => resolve(req && req.result);
+      tx.onerror = () => reject(tx.error);
+    });
+  };
+  window.SV_REC = {
+    save: (blob) => run("readwrite", (st) => st.put(blob, "current")).catch(() => {}),
+    load: () => run("readonly", (st) => st.get("current")).catch(() => null),
+    clear: () => run("readwrite", (st) => st.delete("current")).catch(() => {}),
+  };
 })();
 
 /* ============================================================
@@ -1263,45 +1309,82 @@ const PAGES = {
     let replay = null; // 재생 모드 상태 (/api/status)
     let live = null; // 웹캠 실시간 모드 상태 (main/server.py --live)
     const FLAG_MS = 4000;
+    let ended = false; // 촬영 종료를 누른 뒤: 프레임·행동 인식 모두 끔
 
     const currentBoxes = () => liveBoxes || []; // 카메라가 없으면 박스 없음
 
     function renderFaces() {
       // 실시간: 화면 좌표 / 예시: 예시 화면(723x367) 좌표
       // 촬영 시작 전에도 사람 프레임을 보여줌 (카메라가 켜지면 바로)
+      // 프레임은 사람마다 하나: 평소 초록, 행동이 감지된 동안만 빨강(+문구), 끝나면 다시 초록. 초록·빨강이 겹쳐 그려지지 않음
       const target = liveBoxes ? $("faces") : $("faces-sample");
+      if (ended) {
+        // 촬영 종료 후: 프레임 모두 제거
+        $("faces").innerHTML = "";
+        $("faces-sample").innerHTML = "";
+        return;
+      }
       const now = Date.now();
-      target.innerHTML = currentBoxes()
+      const flagged = seatFlagRects(); // 서버가 감지한 좌석 박스 (화면 좌표)
+      const used = new Set();
+      let html = currentBoxes()
         .map((b, i) => {
           const flag = flags.get(i);
-          const warn = flag && flag.until > now;
+          let warn = flag && flag.until > now;
+          let text = warn ? flag.action : "";
+          // 서버가 감지한 박스와 가장 많이 겹치는 사람이 그 행동의 주인 → 그 사람의 초록 프레임을 빨강으로
+          let best = -1, bestOv = 0.4;
+          flagged.forEach((f, k) => {
+            if (used.has(k)) return;
+            const ov = overlapRatio(b, f);
+            if (ov > bestOv) (bestOv = ov), (best = k);
+          });
+          if (best >= 0) (used.add(best), (warn = true), (text = flagged[best].label));
           const box = `<span class="face-box face-box--${warn ? "warn" : "ok"}" style="left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px"></span>`;
           const label = warn
-            ? `<span class="face-label" style="left:${b.left}px;top:${b.top - 20}px;min-width:${b.width}px">${escapeHTML(flag.action)}</span>`
+            ? `<span class="face-label" style="left:${b.left}px;top:${b.top - 20}px;min-width:${b.width}px">${escapeHTML(text)}</span>`
             : "";
           return box + label;
         })
-        .join("") + seatFlagHTML(now);
+        .join("");
+      // 사람 인식 박스와 맞는 게 없는 감지만 서버 박스로 (초록과 겹치지 않는 것만 남음)
+      flagged.forEach((f, k) => {
+        if (used.has(k)) return;
+        html += `<span class="face-box face-box--warn" style="left:${f.left}px;top:${f.top}px;width:${f.width}px;height:${f.height}px"></span>`;
+        html += `<span class="face-label" style="left:${f.left}px;top:${f.top - 20}px;min-width:${f.width}px">${escapeHTML(f.label)}</span>`;
+      });
+      target.innerHTML = html;
     }
 
-    // 재생 모드: 백엔드가 준 사람 박스(영상 기준 0~1)를 화면(object-fit: cover) 좌표로 그림
-    function seatFlagHTML(now) {
-      if (!(replay || live) || !video.videoWidth) return "";
+    // 두 박스가 겹친 넓이 / 더 작은 박스 넓이 (0~1)
+    function overlapRatio(a, b) {
+      const w = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
+      const h = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
+      if (w <= 0 || h <= 0) return 0;
+      return (w * h) / Math.min(a.width * a.height, b.width * b.height);
+    }
+
+    // 재생·실시간 모드: 백엔드가 준 사람 박스(영상 기준 0~1)를 화면(object-fit: cover) 좌표로 바꿈
+    function seatFlagRects() {
+      if (!(replay || live) || !video.videoWidth) return [];
       const vw = video.videoWidth, vh = video.videoHeight;
       const cw = view.clientWidth, ch = view.clientHeight;
       const scale = Math.max(cw / vw, ch / vh);
       const ox = (cw - vw * scale) / 2, oy = (ch - vh * scale) / 2;
-      let html = "";
+      const out = [];
       const vt = video.currentTime;
       seatFlags.forEach((f, seat) => {
         if (f.until <= vt || !f.box) return;
         const [x1, y1, x2, y2] = f.box;
-        const l = ox + x1 * vw * scale, t = oy + y1 * vh * scale;
-        const w = (x2 - x1) * vw * scale, h = (y2 - y1) * vh * scale;
-        html += `<span class="face-box face-box--warn" style="left:${l}px;top:${t}px;width:${w}px;height:${h}px"></span>`;
-        html += `<span class="face-label" style="left:${l}px;top:${t - 20}px;min-width:${w}px">${escapeHTML(seat + " " + f.action)}</span>`;
+        out.push({
+          left: ox + x1 * vw * scale,
+          top: oy + y1 * vh * scale,
+          width: (x2 - x1) * vw * scale,
+          height: (y2 - y1) * vh * scale,
+          label: seat + " " + f.action,
+        });
       });
-      return html;
+      return out;
     }
 
     const camReady = SV_BEHAVIOR.replayStatus().then((st) => {
@@ -1320,6 +1403,7 @@ const PAGES = {
           liveBoxes = boxes;
           renderFaces();
         });
+        video.play().catch(() => {}); // 웹캠처럼 '촬영 시작' 전부터 영상이 흐름 (감지는 시험 시작 시각부터만)
         return;
       }
       return SV_CAM.attach(video).then((s) => {
@@ -1341,6 +1425,7 @@ const PAGES = {
     /* ---------- 녹화 ---------- */
     let recorder = null;
     let recordedBytes = 0;
+    const recChunks = []; // 촬영 종료 때 한 파일로 묶어 보관 → 데이터 전송 화면에서 서버로 보냄
 
     // 실시간(웹캠) 모드: 녹화 조각을 서버로 보내 main/recordings 에 쌓음 → 관리자 영상 검토에서 그 영상을 봄
     let recName = null;
@@ -1356,6 +1441,7 @@ const PAGES = {
         recorder = new MediaRecorder(stream, { videoBitsPerSecond: 1500000 });
         recorder.ondataavailable = (e) => {
           recordedBytes += e.data.size;
+          if (e.data.size) recChunks.push(e.data);
           if (recName && e.data.size) {
             // 조각 순서가 바뀌지 않도록 하나씩 차례로
             uploadChain = uploadChain.then(() =>
@@ -1386,15 +1472,17 @@ const PAGES = {
 
     /* ---------- 행동 감지 ---------- */
     let stopDetector = () => {};
+    let detectPhase = "during"; // 시험 종료 후("after")에는 '종료 후 작성'만 인식
     const alerts = [];
     let unread = 0;
 
 
     /* ---------- 경고 카드 ---------- */
     // 이 행동일 때만 카드를 띄움 (다른 행동은 알림 목록·박스에만)
-    // 12/17: 두리번거리기·물건 건네기는 카드에서 뺌 (오탐이 많아 알림 목록·머리 위에만)
+    // 두리번거리기만 카드에서 뺌 (오탐이 많아 알림 목록·머리 위에만). 물건 건네기는 다시 카드에 넣음
     // 쪽지는 시험지 든 것 등과 구분이 약해 "의심"으로 표시 (12/17)
-    const WARNING_ACTIONS = ["종료 후 작성", "쪽지 사용 의심", "휴대폰 사용"];
+    const WARNING_ACTIONS = ["종료 후 작성", "쪽지 사용 의심", "물건 건네기", "물건 건네기 의심", "휴대폰 사용"]; // 종료 후 작성·쪽지·건네기·휴대폰은 모두 경고 팝업
+    const WARNING_MS = 2000; // 경고 카드는 깜빡임 없이 정확히 2초만 보임
     let warningTimer = null;
 
     function showWarning({ action, seat, name, examNo }) {
@@ -1405,7 +1493,7 @@ const PAGES = {
       $("warning-no").textContent = examNo;
       $("warning").hidden = false;
       clearTimeout(warningTimer);
-      warningTimer = setTimeout(() => ($("warning").hidden = true), FLAG_MS);
+      warningTimer = setTimeout(() => ($("warning").hidden = true), WARNING_MS);
     }
 
     // 모양 확인용: live.html?alert=demo → 5개 행동의 카드를 차례로 띄움 (알림 목록에는 남기지 않음)
@@ -1418,6 +1506,8 @@ const PAGES = {
     }
 
     function onDetect({ action, faceIndex, seat, box, id, cancel, t, module, detail }) {
+      if (ended) return;
+      if (!cancel && detectPhase === "after" && action !== "종료 후 작성") return;
       if (cancel) {
         // 재생 모드: 먼저 띄운 경고가 검증에서 탈락 → 알림 목록과 화면 박스에서 지움
         const i = alerts.findIndex((a) => a.id === cancel);
@@ -1467,6 +1557,12 @@ const PAGES = {
 
     function startDetector(phase) {
       stopDetector();
+      detectPhase = phase;
+      if (phase === "after") {
+        // 시험 종료: 시험 중에 뜬 행동 표시는 걷고, 이후엔 종료 후 작성만
+        flags.clear();
+        seatFlags.clear();
+      }
       stopDetector = SV_BEHAVIOR.start(phase, () => currentBoxes().length, onDetect, { replay: !!replay, live: !!live, video });
     }
 
@@ -1477,13 +1573,12 @@ const PAGES = {
       $("alert-list").innerHTML = alerts
         .map(
           (a) => `
-          <li class="alert-item${a.videoTime ? " alert-item--why" : ""}">
+          <li class="alert-item">
             <span class="alert-item__time">${escapeHTML(a.time)}</span>
             <span class="alert-item__action">${escapeHTML(a.action)}</span>
             <span class="alert-item__seat">${escapeHTML(a.seat)}</span>
             <span class="alert-item__name">${escapeHTML(a.name)}</span>
             <span class="alert-item__no">${escapeHTML(a.examNo)}</span>
-            ${a.videoTime ? `<span class="alert-item__why" title="${escapeHTML(a.why || "")}">영상 ${escapeHTML(a.videoTime)}${a.why ? " · " + escapeHTML(a.why) : ""}</span>` : ""}
           </li>`
         )
         .join("");
@@ -1540,27 +1635,25 @@ const PAGES = {
 
     async function finish() {
       $("control-btn").disabled = true;
-      if (replay) {
-        // 재생 모드: 종료 후 필기 판정이 끝날 때까지 기다렸다가 끝냄 (결과 알림을 받은 뒤 종료)
-        $("control-label").textContent = "종료 후 행동 판정 중…";
-        for (let i = 0; i < 120; i++) {
-          const w = await SV_BEHAVIOR.writingStatus();
-          if (w !== "계산 중") break;
-          await new Promise((r) => setTimeout(r, 500));
-        }
-        await new Promise((r) => setTimeout(r, 700)); // 마지막 알림 받기
-      }
+      // 촬영 종료 즉시: 행동 인식 중지, 프레임·경고 제거 (버튼 문구는 그대로 둠)
+      ended = true;
       stopDetector();
+      flags.clear();
+      seatFlags.clear();
+      renderFaces();
       clearTimeout(warningTimer);
       $("warning").hidden = true;
       stopClock();
       if (replay) video.pause();
       await stopRecording();
+      await SV_REC.clear();
+      if (recChunks.length) await SV_REC.save(new Blob(recChunks, { type: (recorder && recorder.mimeType) || "video/webm" }));
 
       const ms = elapsed();
       SV.update((s) => {
         s.session.elapsedMs = ms;
         s.session.recordedBytes = recordedBytes;
+        s.session.video = replay ? replay.replay || "" : ""; // 재생 모드: 관리자 영상 검토에서 쓸 영상 이름
         s.session.alerts = alerts;
         s.transfer = { status: "ready", progress: 0 };
       });
@@ -1711,27 +1804,33 @@ const PAGES = {
     const GB = 1024 ** 3;
     const MB = 1024 ** 2;
     // 녹화 용량이 없으면(카메라 없음) 녹화 시간 기준 추정, 녹화도 없으면 0
-    const totalBytes =
-      session.recordedBytes > 0
-        ? session.recordedBytes
-        : session.elapsedMs > 0
-          ? (session.elapsedMs / 1000) * 2.5 * MB
-          : 0;
-
-    const TRANSFER_MS = 10000; // 데모 전송 시간
+    // 실제로 보낼 것: 녹화 파일(있으면) + 운영 로그(JSON). 녹화 파일 크기는 불러온 뒤 확정
+    const logBody = () =>
+      JSON.stringify({
+        sentAt: new Date().toISOString(),
+        exam: state.exam,
+        supervisor: { name: state.supervisor.name, examId: state.supervisor.examId },
+        session: { elapsedMs: session.elapsedMs, recordedBytes: session.recordedBytes, video: session.video || "" },
+        alerts: session.alerts || [],
+        students: state.students,
+      });
+    let recBlob = null;
+    let totalBytes = session.recordedBytes || 0;
+    SV_REC.load().then((b) => {
+      recBlob = b || null;
+      totalBytes = (recBlob ? recBlob.size : 0) + new Blob([logBody()]).size;
+      render();
+    });
 
     /* ---------- 서버 연결 확인 ----------
-     * 백엔드 연결 시 TRANSFER_API 에 서버 주소를 넣으면 `${TRANSFER_API}/health` 응답으로 판단.
-     * 지금(null)은 데모: 인터넷 연결 여부로 판단. 주소 끝에 ?server=off 를 붙이면 미연결 화면 확인 가능 */
-    const TRANSFER_API = null;
+     * 이 화면을 연 서버(main/server.py)의 /api/health 응답으로 판단. 주소 끝에 ?server=off 를 붙이면 미연결 화면 확인 가능 */
     const forceOff = new URLSearchParams(location.search).get("server") === "off";
-    let serverOk = !TRANSFER_API && !forceOff && navigator.onLine; // 첫 화면 깜빡임 방지용 초기값
+    let serverOk = false;
 
     async function checkServer() {
       if (forceOff) return false;
-      if (!TRANSFER_API) return navigator.onLine;
       try {
-        const res = await fetch(`${TRANSFER_API}/health`, { cache: "no-store" });
+        const res = await fetch("/api/health", { cache: "no-store" });
         return res.ok;
       } catch {
         return false;
@@ -1792,27 +1891,56 @@ const PAGES = {
         $("meta-value").textContent = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
       } else {
         $("meta-key").textContent = status === "ready" ? "예상 소요" : "예상 완료";
-        $("meta-value").textContent = formatEta(TRANSFER_MS * (1 - p));
+        $("meta-value").textContent = "-";
       }
     }
 
-    function tick() {
-      transfer.progress = Math.min(1, transfer.progress + 100 / TRANSFER_MS);
-      if (transfer.progress >= 1) {
-        clearInterval(timer);
+    // 파일을 서버로 보냄 (진행률 = 보낸 바이트 / 전체 바이트)
+    function sendFile(url, body, type, onBytes) {
+      return new Promise((resolve, reject) => {
+        const x = new XMLHttpRequest();
+        x.open("POST", url);
+        x.setRequestHeader("Content-Type", type);
+        x.upload.onprogress = (e) => onBytes(e.loaded);
+        x.onload = () => (x.status === 200 ? resolve() : reject(new Error(`서버 응답 ${x.status}`)));
+        x.onerror = () => reject(new Error("서버에 연결할 수 없습니다"));
+        x.send(body);
+      });
+    }
+
+    async function startSending() {
+      transfer.status = "sending";
+      transfer.progress = 0;
+      save();
+      render();
+      const e = state.exam;
+      const q = `examId=${encodeURIComponent(state.supervisor.examId)}&room=${encodeURIComponent(e.room)}`;
+      const log = logBody();
+      const logSize = new Blob([log]).size;
+      const total = (recBlob ? recBlob.size : 0) + logSize;
+      const set = (sent) => {
+        transfer.progress = total ? Math.min(1, sent / total) : 0;
+        render();
+      };
+      try {
+        let base = 0;
+        if (recBlob) {
+          await sendFile(`/api/upload/video?${q}`, recBlob, recBlob.type || "video/webm", (n) => set(n));
+          base = recBlob.size;
+        }
+        await sendFile(`/api/upload/log?${q}`, log, "application/json", (n) => set(base + n));
+        transfer.progress = 1;
         transfer.status = "done";
         transfer.doneAt = Date.now();
+        await SV_REC.clear(); // 보낸 뒤에는 이 기기의 임시 보관본 삭제
+      } catch (err) {
+        console.error("[전송 실패]", err);
+        transfer.status = "ready";
+        transfer.progress = 0;
+        serverOk = false; // '서버에 연결되지 않았습니다' 화면 → 새로고침 버튼으로 다시 시도
       }
       save();
       render();
-    }
-
-    function startSending() {
-      transfer.status = "sending";
-      save();
-      render();
-      clearInterval(timer);
-      timer = setInterval(tick, 100);
     }
 
     /* ---------- 버튼 ---------- */

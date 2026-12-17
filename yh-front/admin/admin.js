@@ -132,6 +132,8 @@
   /* 감독관 명단·코드 저장: 관리자가 수정·추가·재발급한 명단 전체를 브라우저 저장소(localStorage "yh:codes")에
      → 같은 주소의 감독관 앱(script.js)도 이 명단을 먼저 읽음 (재발급 뒤에는 새 코드로만 로그인) */
   const CODES_KEY = "yh:codes";
+  // 감독관 코드는 원래 시험 ID 로 저장됨 — 실제 기록 복사본(-live)을 보고 있어도 원래 시험의 감독관을 씀
+  const codeExamId = (x) => String(x.examId).replace(/-live$/, "");
 
   /* 서버 저장소 (main/server.py, /api/data/*): 관리자가 설정한 시험·감독관 코드·수험자 명단을 서버에 저장 → 감독관 화면이 거기서 읽음.
      서버 없이 열면(파일·정적 서버) 저장은 이 브라우저(localStorage)에만 되고 감독관 화면과는 이어지지 않음 */
@@ -508,6 +510,13 @@
       // 서버가 없을 때만: 같은 브라우저에서 고친 감독관 명단이 있으면 그것으로 (서버가 있으면 서버 값이 기준)
       const saved = localStorage.getItem(CODES_KEY);
       if (!codesFromServer && saved) codes = JSON.parse(saved);
+      // 한 고사실에는 감독관 한 명: 저장돼 있던 명단에 같은 고사실 감독관이 여럿이면 처음 한 명만 남김
+      const seenRoom = new Set();
+      codes = codes.filter((c) => {
+        if (c.role !== "감독관" || !String(c.room || "").trim()) return true;
+        const k = `${c.examId}|${String(c.room).replace(/\s|고사실/g, "")}`;
+        return seenRoom.has(k) ? false : (seenRoom.add(k), true);
+      });
       DATA = { exams: list, byId: Object.fromEntries(list.map((x) => [x.examId, x])), rosters, codes, progress, scores, reports, events, marks };
       // [백엔드 연결] main/server.py 로 열었을 때: 감독관 화면이 실제로 남긴 행동 기록(main/logs)을
       //   더미와 따로 '실제 기록' 시험으로 추가 (12/17: 더미는 그대로 두고 우리 기록을 따로 봄)
@@ -523,36 +532,55 @@
             const base = DATA.byId[e.examId];
             if (!base || !(e.events || []).length) return;
             const id = `${e.examId}-live`;
-            const exam = { ...base, examId: id, title: `${base.title} · 실제 기록`, live: true };
+            const exam = { ...base, examId: id, title: base.title, live: true };
             DATA.exams.splice(DATA.exams.indexOf(base) + 1, 0, exam);
             DATA.byId[id] = exam;
+            base.replacedBy = id; // 같은 시험이 목록에 두 번 나오지 않게: 실제 기록이 있으면 그쪽만 보여줌
             DATA.rosters = DATA.rosters.concat(DATA.rosters.filter((r) => r.examId === e.examId).map((r) => ({ ...r, examId: id })));
             DATA.progress = DATA.progress.concat(DATA.progress.filter((r) => r.examId === e.examId).map((r) => ({ ...r, examId: id })));
+            DATA.scores = DATA.scores.concat(DATA.scores.filter((r) => r.examId === e.examId).map((r) => ({ ...r, examId: id })));
+            DATA.reports = DATA.reports.concat(DATA.reports.filter((r) => r.examId === e.examId).map((r) => ({ ...r, examId: id })));
             DATA.events = DATA.events.concat([{ ...e, examId: id }]);
           });
         });
     });
   }
 
+  // 목록·팝업에 보이는 시험 (실제 기록 복사본이 있는 원본은 뺌)
+  const shownExams = () => DATA.exams.filter((x) => !x.replacedBy);
+
   // 지금 보고 있는 시험: 주소 ?exam= → 이전에 고른 시험 → 감독관 코드가 배정된 시험 → 첫 시험
   function pageExam() {
     const q = new URLSearchParams(location.search).get("exam");
     if (q && DATA.byId[q]) sessionStorage.setItem("exam", q);
     const id = (q && DATA.byId[q] && q) || sessionStorage.getItem("exam");
-    return DATA.byId[id] || DATA.byId[(DATA.codes[0] || {}).examId] || DATA.exams[0] || null;
+    const pick = DATA.byId[id] || DATA.byId[(DATA.codes[0] || {}).examId] || DATA.exams[0] || null;
+    return pick && pick.replacedBy ? DATA.byId[pick.replacedBy] : pick;
   }
 
   // 시험의 수험자 전체 (고사실별 명단을 합치고 각자 room 을 붙임): examinee/student1~5.json
-  function studentsOf(x) {
+  function studentsOf(x, withAbsent = false) {
     if (!x) return [];
     const all = DATA.rosters.filter((o) => o.examId === x.examId).flatMap((r) => r.examinees.map((s) => ({ ...s, room: r.room })));
     // '실제 기록' 시험: 감독관이 입실 체크한 수험생만 (기록 파일의 '입실' 줄)
-    const present = x.live && (forExam(DATA.events, x) || {}).present;
+    const present = (forExam(DATA.events, x) || {}).present; // 입실 기록이 있으면 그 사람만 응시, 나머지는 결시
     if (present && present.length) {
       const nos = new Set(present.map((p) => p.examNo));
+      // withAbsent: 결시생도 넣고 absent 표시 (표·배치도에서 회색)
+      if (withAbsent) return all.map((s) => ({ ...s, absent: !nos.has(s.examNo) }));
       return all.filter((s) => nos.has(s.examNo));
     }
     return all;
+  }
+
+  // 좌석 배치도용: 그 고사실 명단 전체 + 결시(입실 체크 안 한) 학생은 absent 표시 (감독관 화면처럼 회색)
+  function seatChartStudents(x) {
+    if (!x) return [];
+    const present = (forExam(DATA.events, x) || {}).present; // 입실 기록이 있으면 그 사람만 응시, 나머지는 결시
+    const nos = present && present.length ? new Set(present.map((p) => p.examNo)) : null;
+    return DATA.rosters
+      .filter((o) => o.examId === x.examId && roomKey(o.room) === roomKey(roomOfPage(x)))
+      .flatMap((r) => r.examinees.map((e) => ({ ...e, room: r.room, absent: !!nos && !nos.has(e.examNo) })));
   }
 
   // 시험 상세·명단 화면에서 보고 있는 고사실 (고사실 드롭다운에서 고른 값, 기본은 시험의 고사실)
@@ -570,7 +598,7 @@
   function renderExamList() {
     const table = document.querySelector(".exam-table");
     if (!table) return;
-    const exams = [...DATA.exams].sort((a, b) => (a.date < b.date ? 1 : -1));
+    const exams = shownExams().sort((a, b) => (a.date < b.date ? 1 : -1));
     table.insertAdjacentHTML(
       "beforeend",
       exams
@@ -589,13 +617,13 @@
         )
         .join("")
     );
-    const count = (st) => DATA.exams.filter((x) => x.status === st).length;
+    const count = (st) => shownExams().filter((x) => x.status === st).length;
     document.querySelectorAll("[data-stat]").forEach((el) => {
       const k = el.dataset.stat;
-      el.textContent = `${k === "total" ? DATA.exams.length : count(k)}개`;
+      el.textContent = `${k === "total" ? shownExams().length : count(k)}개`;
     });
     const total = document.querySelector("[data-exam-count]");
-    if (total) total.textContent = `총 ${DATA.exams.length}개 시험`;
+    if (total) total.textContent = `총 ${shownExams().length}개 시험`;
 
     const search = document.querySelector(".exam-search input");
     if (search)
@@ -618,9 +646,9 @@
     if (!fields.length && !form) return;
     const x = pageExam();
     if (!x) return;
-    const n = studentsInRoom(x).length;
+    const n = seatChartStudents(x).length; // 결시생 포함 응시 대상 전체
     const room = roomOfPage(x);
-    const sv = DATA.codes.filter((c) => c.examId === x.examId);
+    const sv = DATA.codes.filter((c) => c.examId === codeExamId(x) && c.role === "감독관");
     const values = {
       title: x.title,
       datetime: x.datetime,
@@ -667,7 +695,7 @@
 
   /* 수험자 명단 표 (시험 상세 · 명단 등록) + "+ 눌렀을 때" 정보 */
   function renderRoster() {
-    const list = studentsInRoom(pageExam());
+    const list = seatChartStudents(pageExam()); // 결시생도 포함 (회색 글자)
     // 명단이 있으면 "명단 수정"만, 없으면 "명단 등록"만
     document.querySelectorAll("[data-roster-action]").forEach((btn) => {
       btn.hidden = (btn.dataset.rosterAction === "edit") !== list.length > 0;
@@ -685,7 +713,7 @@
           .map(
             (s) => `
                 <div class="divider"></div>
-                <div class="tr">
+                <div class="tr${s.absent ? " is-absent" : ""}">
                   <span class="cell w35">${esc(s.seat)}</span><span class="cell-c w150">${esc(s.examNo)}</span><span class="cell-c w70">${esc(s.name)}</span><span class="cell-c w110">${esc(s.phone)}</span>
                   <span class="cell-c w25 roster-add"><button class="add" type="button" aria-label="수험자 정보 보기" aria-expanded="false"><img src="../icon/plus.svg" alt="" /></button></span>
                 </div>
@@ -725,7 +753,12 @@
   let svEditing = false;
   const svList = () => {
     const x = pageExam();
-    return x ? DATA.codes.filter((c) => c.examId === x.examId) : [];
+    if (!x) return [];
+    // 관리자 코드는 명단에서 제외 · 배정 수험실 번호 순 (비어 있는 것은 맨 아래)
+    const n = (c) => parseInt(String(c.room || "").replace(/\D/g, ""), 10);
+    return DATA.codes
+      .filter((c) => c.examId === codeExamId(x) && c.role === "감독관")
+      .sort((a, b) => (isNaN(n(a)) ? 1e9 : n(a)) - (isNaN(n(b)) ? 1e9 : n(b)));
   };
 
   function renderSupervisors() {
@@ -736,6 +769,19 @@
       svEditing
         ? `<input class="sv-input ${w}" data-key="${key}" value="${esc(c[key] || "")}" placeholder="${ph}" aria-label="${ph}" />`
         : `<span class="cell-c ${w}">${esc(c[key] || "-")}</span>`;
+    // 수정 상태의 배정 수험실: 목록에서 고름. 이미 다른 감독관이 맡은 고사실은 빠져 있어 한 고사실에 한 명만 배정됨
+    const x = pageExam();
+    const roomCell = (c) => {
+      if (!svEditing) return cell(c, "room", "w90", "수험실");
+      const mine = roomKey(c.room);
+      const taken = new Set(list.filter((o) => o !== c && o.role === "감독관").map((o) => roomKey(o.room)));
+      const opts = Array.from({ length: (x && x.rooms) || 0 }, (_, i) => String(i + 1)).filter((n) => n === mine || !taken.has(n));
+      if (mine && !opts.includes(mine)) opts.push(mine);
+      return `<select class="sv-input w90" data-key="room" aria-label="배정 수험실">
+        <option value="" ${mine ? "" : "selected"}>선택</option>${opts
+        .map((n) => `<option value="${n}고사실" ${n === mine ? "selected" : ""}>${n}고사실</option>`)
+        .join("")}</select>`;
+    };
     clearRows(table);
     table.insertAdjacentHTML(
       "beforeend",
@@ -744,7 +790,7 @@
             .map(
               (c, i) => `
                 <div class="tr" data-code-of="${esc(c.code)}">
-                  <span class="cell w48">${i + 1}</span>${cell(c, "room", "w90", "수험실")}${cell(c, "name", "w90", "이름")}${cell(c, "phone", "w160", "010-0000-0000")}${
+                  <span class="cell w48">${i + 1}</span>${roomCell(c)}${cell(c, "name", "w90", "이름")}${cell(c, "phone", "w160", "010-0000-0000")}${
                 svEditing
                   ? `<button class="sv-input sv-gender w90" type="button" data-key="gender" title="누르면 성별이 바뀝니다">${esc(c.gender || "남")}</button>`
                   : `<span class="cell-c w90">${esc(c.gender || "-")}</span>`
@@ -777,7 +823,7 @@
       const c = DATA.codes.find((o) => o.code === row.dataset.codeOf);
       if (!c) return;
       row.querySelectorAll("[data-key]").forEach((el) => {
-        c[el.dataset.key] = (el.tagName === "INPUT" ? el.value : el.textContent).trim();
+        c[el.dataset.key] = (el.tagName === "INPUT" || el.tagName === "SELECT" ? el.value : el.textContent).trim();
       });
     });
   }
@@ -787,6 +833,13 @@
     if (!table) return;
     const edit = document.querySelector("[data-sv-edit]");
     const add = document.querySelector("[data-sv-add]");
+
+    // 수험실을 바꾸면 다른 행의 목록에서 그 고사실이 빠지도록 다시 그림
+    table.addEventListener("change", (e) => {
+      if (!e.target.matches('select[data-key="room"]')) return;
+      collectSupervisors();
+      renderSupervisors();
+    });
 
     table.addEventListener("click", (e) => {
       const row = e.target.closest(".tr[data-code-of]");
@@ -852,9 +905,9 @@
         if (!x) return;
         if (svEditing) collectSupervisors();
         // 새 감독관은 아직 감독관이 없는 고사실 중 가장 앞 번호로 (모두 찼으면 빈칸)
-        const taken = new Set(DATA.codes.filter((c) => c.examId === x.examId && c.role === "감독관").map((c) => roomKey(c.room)));
+        const taken = new Set(DATA.codes.filter((c) => c.examId === codeExamId(x) && c.role === "감독관").map((c) => roomKey(c.room)));
         const free = Array.from({ length: x.rooms || 0 }, (_, i) => String(i + 1)).find((n) => !taken.has(n));
-        DATA.codes.push({ code: newCode(), role: "감독관", name: "", examId: x.examId, room: free ? `${free}고사실` : "", phone: "", gender: "남" });
+        DATA.codes.push({ code: newCode(), role: "감독관", name: "", examId: codeExamId(x), room: free ? `${free}고사실` : "", phone: "", gender: "남" });
         svEditing = true;
         renderSupervisors();
         const rows = table.querySelectorAll(".tr[data-code-of]");
@@ -876,7 +929,7 @@
     if (!x) return [];
     const count = {};
     DATA.codes
-      .filter((c) => c.examId === x.examId && c.role === "감독관" && roomKey(c.room))
+      .filter((c) => c.examId === codeExamId(x) && c.role === "감독관" && roomKey(c.room))
       .forEach((c) => (count[roomKey(c.room)] = (count[roomKey(c.room)] || 0) + 1));
     return Object.keys(count).filter((k) => count[k] > 1);
   }
@@ -1006,7 +1059,7 @@
     }
     const card = rdModal.querySelector(".rd");
     const state = roomState(r);
-    const sups = DATA.codes.filter((c) => c.examId === x.examId && c.room === r.room);
+    const sups = DATA.codes.filter((c) => c.examId === codeExamId(x) && c.role === "감독관" && c.room === r.room);
     // 행동 감지: 행동 기록(events.json) 중 이 수험실 것 (수험실 값이 없는 기록은 시험의 기본 수험실)
     const alerts = forExam(DATA.events, x) ? logEvents(x).filter((e) => (e.room || x.room) === r.room).length : null;
     const steps = r.steps || {};
@@ -1099,9 +1152,10 @@
   const targetEdits = (x) => JSON.parse(sessionStorage.getItem(targetKey(x)) || "{}");
   function scoreRows(x, data) {
     const roster = Object.fromEntries(studentsOf(x).map((s) => [s.examNo, s]));
+    const absentNos = new Set(studentsOf(x, true).filter((s) => s.absent).map((s) => s.examNo));
     const cut = cutlineOf(x, data);
     const edits = targetEdits(x);
-    return data.results.map((r) => {
+    return data.results.filter((r) => !absentNos.has(r.examNo)).map((r) => { // 결시생 성적은 표에 안 나옴
       const s = roster[r.examNo];
       const target = !!s && (r.examNo in edits ? edits[r.examNo] : r.score >= cut);
       return { ...r, seat: s ? s.seat : "-", matched: !!s, target };
@@ -1226,16 +1280,18 @@
     const data = forExam(DATA.reports, x) || { examId: x.examId, reviewed: [] };
     const roomSort = (a, b) => a.room.localeCompare(b.room, "ko", { numeric: true }) || seatSort(a, b);
     // 성적이 있으면 검토 대상(성적·검토 대상에서 정한 사람), 없으면 전체 수험생
-    const targets = (score ? scoreRows(x, score).filter((r) => r.target) : studentsOf(x)).sort(roomSort);
+    const everyone = studentsOf(x, true); // 결시생 포함
+    const absentNos = new Set(everyone.filter((s) => s.absent).map((s) => s.examNo)); // 결시생은 검토 안 해도 되므로 늘 '검토 완료'
+    const targets = (score ? scoreRows(x, score).filter((r) => r.target) : everyone).sort(roomSort);
     const note = document.querySelector("[data-report-note]");
     if (note) note.hidden = !!score;
-    const reviewed = reviewedOf(x, data);
+    const reviewed = [...new Set([...reviewedOf(x, data), ...absentNos])];
     const done = targets.filter((r) => reviewed.includes(r.examNo)).length;
     setSum("alerts", `${logEvents(x).length}건`);
     setSum("targets", `${targets.length}명`);
     setSum("waiting", `${targets.length - done}명`);
     setSum("done", `${done}명`);
-    if (document.querySelector("[data-rv-people]")) renderReview(x, data, targets, reviewed);
+    if (document.querySelector("[data-rv-people]")) renderReview(x, data, targets, reviewed, absentNos);
     if (document.querySelector(".log-table")) renderLog(x);
     return "";
   }
@@ -1290,11 +1346,11 @@
 
   function logRows(x) {
     const events = logEvents(x);
-    return studentsOf(x).map((s) => {
+    return studentsOf(x, true).map((s) => {
       const mine = events.filter((e) => e.examNo === s.examNo);
       const counts = Object.fromEntries(BEHAVIORS.map((b) => [b.key, mine.filter((e) => e.behavior === b.key).length]));
       const total = BEHAVIORS.reduce((sum, b) => sum + behaviorPoints(b, counts[b.key]), 0);
-      return { room: s.room, seat: s.seat, name: s.name, examNo: s.examNo, counts, total };
+      return { room: s.room, seat: s.seat, name: s.name, examNo: s.examNo, counts, total, absent: !!s.absent };
     });
   }
 
@@ -1319,7 +1375,9 @@
     logExam = x;
     const table = document.querySelector(".log-table");
     const box = table.querySelector("[data-log-rows]");
-    const rows = logRows(x).sort(LOG_SORTS[logSort] || LOG_SORTS["누적 점수 높은 순"]);
+    const sortBy = LOG_SORTS[logSort] || LOG_SORTS["누적 점수 높은 순"];
+    // 결시생은 늘 맨 아래
+    const rows = logRows(x).sort((a, b) => (a.absent ? 1 : 0) - (b.absent ? 1 : 0) || sortBy(a, b));
     box.innerHTML = rows.length ? "" : `<p class="roster-empty">이 시험의 행동 기록이 없습니다.</p>`;
     box.insertAdjacentHTML(
       "beforeend",
@@ -1329,6 +1387,13 @@
           // 같은 점수는 같은 순위
           // 표에는 앞의 7개 행동만 칸으로 보임 (나머지는 누적 점수에는 그대로 더해짐)
           const shown = BEHAVIORS.slice(0, LOG_COLUMNS);
+          if (r.absent) {
+            // 결시생: 회색 글자, 행동 칸은 '-'
+            return `<div class="divider"></div><div class="tr is-absent"><div>
+              <span>${esc(r.room)}</span><span class="seat">${esc(r.seat)}</span><span>${esc(r.name)}</span><span>${esc(r.examNo)}</span>${shown.map(() => `<span class="log-zero">-</span>`).join("")}<span class="log-total">-</span>
+              <span class="badge badge--gray log-absent">결시</span>
+            </div></div>`;
+          }
           const pts = shown.map((b) => behaviorPoints(b, r.counts[b.key]));
           const ranks = [...new Set(pts.filter((p) => p > 0))].sort((a, c) => c - a);
           const cells = shown.map((b, bi) => {
@@ -1429,7 +1494,7 @@
   const RV = { exam: null, sel: null, page: 0, q: "", t: 0, timer: null, ctx: null };
   const mmss = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 
-  function renderReview(x, data, targets, reviewed) {
+  function renderReview(x, data, targets, reviewed, absentNos = new Set()) {
     if (RV.exam !== x.examId) {
       // 시험이 바뀌면 처음부터: 검토 대기 중 첫 사람
       RV.exam = x.examId;
@@ -1442,7 +1507,7 @@
       selectPerson(first ? first.examNo : null, false);
       RV.page = first ? Math.floor(targets.indexOf(first) / RV_PAGE) : 0;
     }
-    RV.ctx = { x, data, targets, reviewed };
+    RV.ctx = { x, data, targets, reviewed, absentNos };
     bindReview();
     drawPeople();
     drawMain();
@@ -1486,11 +1551,12 @@
   const rvPerson = () => RV.ctx.targets.find((r) => r.examNo === RV.sel);
   // 수험생의 감지 구간 = 전체 기록 표와 같은 행동 기록(events.json), 행동 이름은 BEHAVIORS 의 label
   const behaviorLabel = (key) => (BEHAVIORS.find((b) => b.key === key) || { label: key }).label;
+  // 감지 구간 시간 = 영상이 있으면 영상 속 시각(재생 시계와 같은 기준), 더미 시험은 기록 시각
   const rvAlerts = (p) =>
     p
       ? logEvents(RV.ctx.x)
           .filter((e) => e.examNo === p.examNo)
-          .sort((a, b) => a.time.localeCompare(b.time))
+          .sort((a, b) => (a.t != null && b.t != null ? a.t - b.t : a.time.localeCompare(b.time)))
           .map((e) => ({ ...e, action: behaviorLabel(e.behavior) }))
       : [];
   // [백엔드] 영상 길이 → video.duration
@@ -1519,7 +1585,7 @@
     q("[data-rv-marks]").innerHTML = alerts.length
       ? alerts
           .map(
-            (a, i) => `<button class="rv-mark" type="button" data-mark="${i}"><span class="rv-mark__time">${esc(a.time)}</span><span class="rv-mark__what">${esc(a.action)}</span></button>`
+            (a, i) => `<button class="rv-mark" type="button" data-mark="${i}"><span class="rv-mark__time">${esc(a.t != null ? mmss(a.t) : a.time)}</span><span class="rv-mark__what">${esc(a.action)}</span></button>`
           )
           .join("")
       : `<p class="rv-empty">${p ? "자동 감지된 구간이 없습니다." : ""}</p>`;
@@ -1529,7 +1595,9 @@
       ? "검토를 완료했습니다. 다시 보려면 검토 취소를 누르세요."
       : "자동 감지 구간을 확인한 뒤 검토를 완료하세요.";
     const doneBtn = q("[data-rv-done]");
-    doneBtn.disabled = !p;
+    const absent = !!p && RV.ctx.absentNos.has(p.examNo);
+    if (absent) q("[data-rv-note]").textContent = "결시생은 검토하지 않아도 되어 검토 완료로 표시됩니다.";
+    doneBtn.disabled = !p || absent; // 결시생은 검토 취소도 불가
     doneBtn.textContent = ok ? "검토 취소" : "검토 완료";
     doneBtn.classList.toggle("btn--primary", !ok);
     doneBtn.style.color = ok ? "" : "#fefefe";
@@ -1694,7 +1762,7 @@
     document.querySelector("[data-rv-done]").addEventListener("click", () => {
       const { x, data } = RV.ctx;
       const p = rvPerson();
-      if (!p) return;
+      if (!p || RV.ctx.absentNos.has(p.examNo)) return;
       let list = reviewedOf(x, data);
       list = list.includes(p.examNo) ? list.filter((n) => n !== p.examNo) : [...list, p.examNo];
       localStorage.setItem(reviewKey(x), JSON.stringify(list));
@@ -1769,7 +1837,7 @@
             <span class="picker__c3">시험장</span>
             <span class="picker__c4">상태</span>
           </div>
-          ${DATA.exams
+          ${shownExams()
             .map(
               (x) => `
           <button class="picker__row" type="button" data-id="${esc(x.examId)}">
@@ -2004,7 +2072,7 @@
         return;
       }
       const datetime = `${m[1]}년 ${+m[2]}월 ${+m[3]}일(${m[4]}) ${v("start")}`;
-      const raw = (await serverGet("exams")) || DATA.exams.filter((x) => !x.live).map(({ date, time, status, live, ...r }) => r);
+      const raw = (await serverGet("exams")) || DATA.exams.filter((x) => !x.live).map(({ date, time, status, live, replacedBy, ...r }) => r);
       const old = isNew ? null : raw.find((x) => x.examId === (pageExam() || {}).examId);
       const site = v("site");
       const next = {
@@ -2088,7 +2156,7 @@
       for (const c of cols) {
         const st = bySeat[c + r];
         cells += st
-          ? `<div class="seat" data-seat="${esc(st.seat)}" title="${esc(st.seat)} ${esc(st.name)}">
+          ? `<div class="seat${st.absent ? " seat--empty" : ""}" data-seat="${esc(st.seat)}" title="${esc(st.seat)} ${esc(st.name)}">
                <span class="seat__name">${esc(st.name)}</span><span class="seat__no">${esc(st.seat)}</span>
                <span class="seat__exam">${esc(st.examNo)}</span>
              </div>`
@@ -2104,7 +2172,7 @@
 
   function bindSeatCharts() {
     document.querySelectorAll("[data-seat-chart]").forEach((el) => {
-      const list = studentsInRoom(pageExam());
+      const list = seatChartStudents(pageExam());
       // 명단이 없으면 좌석 배치도 자리를 통째로 숨김 (안내 문구 없이, 그 영역만큼 줄어듦)
       const box = el.closest(".seatmap") || el;
       box.hidden = !list.length;

@@ -38,3 +38,4 @@ __pycache__/
 
 # 관리자 설정 저장소 (실명·연락처 포함)
 main/data/
+main/uploads/

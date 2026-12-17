@@ -54,6 +54,8 @@ from admin_log import admin_events  # noqa: E402  (관리자 '전체 기록' 형
 
 FRONT = paths.PROJECT / "yh-front"
 LOGS = Path(__file__).resolve().parent / "logs"
+UPLOADS = Path(__file__).resolve().parent / "uploads"   # 감독관 '데이터 전송'으로 받은 녹화·로그 (실명 포함 → git 에 올리지 않음)
+UPLOAD_LIMIT = 8 * 1024 ** 3
 LOG_COLS = ["기록시각", "구분", "시험", "좌석", "수험번호", "이름", "안경", "행동", "영상시각(초)", "행동 시작(초)", "행동 끝(초)", "모듈", "상세", "고사실", "행동코드"]
 # 행동 이름은 프론트(yh-front script.js WARNING_ACTIONS) 와 같게 — 같아야 경고 카드가 뜸 (12/17)
 ACTION = {"ear_touch": "귀 만지기", "tilt": "몸 기울기", "glasses_on": "안경 착용", "glasses_off": "안경 벗음",
@@ -336,6 +338,8 @@ def make_handler(rp):
         def do_GET(self):
             u = urlparse(self.path)
             try:
+                if u.path == "/api/health":                 # 감독관 '데이터 전송' 화면의 서버 연결 확인
+                    return self._json(dict(ok=True))
                 if u.path == "/api/status":
                     return self._json(dict(replay=rp.name, duration=rp.duration, video="/api/video",
                                            seats=sorted(rp.boxes)))
@@ -348,14 +352,14 @@ def make_handler(rp):
                         return self._json(dict(error="영상이 없습니다"), 404)
                     return self._file(v, "video/mp4")
                 if u.path == "/api/exams/events":           # 관리자 '전체 기록': 시험별 실제 감지 기록
-                    return self._json(admin_events(LOGS))
+                    return self._json(admin_events(UPLOADS))
                 m = re.fullmatch(r"/api/exams/([^/]+)/events(\.csv)?", unquote(u.path))
                 if m:
-                    ex = next((o for o in admin_events(LOGS) if o["examId"] == m.group(1)), None)
+                    ex = next((o for o in admin_events(UPLOADS) if o["examId"] == m.group(1)), None)
                     if ex is None:
                         return self._json(dict(error="이 시험의 기록이 없습니다"), 404)
                     if m.group(2):                          # 원본 기록 파일 (가장 최근 것)
-                        return self._file(LOGS / ex["files"][-1], "text/csv; charset=utf-8")
+                        return self._file(UPLOADS / ex["files"][-1], "application/json; charset=utf-8")
                     return self._json(ex)
                 if u.path == "/api/events":
                     q = parse_qs(u.query)
@@ -371,9 +375,50 @@ def make_handler(rp):
             except Exception as e:
                 return self._json(dict(error=str(e)), 500)
 
+        def _upload_dir(self, q):
+            """전송받은 파일을 둘 폴더: main/uploads/<시험>/<고사실>/ (이름은 안전한 글자만)"""
+            clean = lambda v: re.sub(r"[^0-9A-Za-z가-힣._-]", "_", (q.get(v, [""])[0] or "x"))[:60]
+            d = UPLOADS / clean("examId") / clean("room")
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+
+        def _save_body(self, path, limit=UPLOAD_LIMIT):
+            """요청 본문을 파일로 바로 저장 (메모리에 다 올리지 않음). 저장한 바이트 수를 돌려줌"""
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > limit:
+                raise ValueError("파일이 너무 큽니다")
+            tmp = path.with_name(path.name + ".part")
+            left = n
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            if left:
+                tmp.unlink(missing_ok=True)
+                raise ValueError("전송이 중간에 끊겼습니다")
+            tmp.replace(path)
+            return n
+
         def do_POST(self):
             u = urlparse(self.path)
             try:
+                if u.path in ("/api/upload/video", "/api/upload/log"):   # 감독관 '데이터 전송': 녹화 영상·운영 로그를 서버에 저장
+                    q = parse_qs(u.query)
+                    d = self._upload_dir(q)
+                    stamp = time.strftime("%Y%m%d_%H%M%S")
+                    if u.path.endswith("/video"):
+                        ext = ".mp4" if "mp4" in (self.headers.get("Content-Type") or "") else ".webm"
+                        path = d / f"recording_{stamp}{ext}"
+                        n = self._save_body(path)
+                    else:
+                        path = d / f"log_{stamp}.json"
+                        n = self._save_body(path, 50 * 1024 * 1024)
+                        json.loads(path.read_text(encoding="utf-8"))       # JSON 이 맞는지 확인
+                    print(f"[전송 받음] {path.relative_to(UPLOADS.parent)} ({n:,} bytes)", flush=True)
+                    return self._json(dict(ok=True, file=path.name, bytes=n))
                 d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 if u.path == "/api/exam/start":
                     return self._json(rp.start(d.get("t", 0), d.get("students", []), d["seatMap"], d.get("examId", ""), d.get("room", "")))
