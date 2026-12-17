@@ -1292,10 +1292,14 @@
         .map((r) => {
           const cells = BEHAVIORS.map((b) => {
             const n = r.counts[b.key];
-            // 12/17: 점수에 많이 보탠 행동이 눈에 띄게 — 이 행동 점수 10점 이상 빨강, 5~9점 주황
+            if (!n) return `<span class="log-zero">0</span>`;
+            // 12/17: 점수에 많이 보탠 행동일수록 진하게 — 이 행동 점수 1점 연한 회색 → 10점 이상 검정·굵게
             const p = behaviorPoints(b, n);
-            const cls = !n ? "log-zero" : p >= 10 ? "log-hi" : p >= 5 ? "log-mid" : "";
-            return `<span class="${cls}"${n ? ` title="${esc(b.label)} ${n}회 → ${p}점"` : ""}>${n}</span>`;
+            const k = Math.min(p, 10) / 10;
+            const mix = (a, z) => Math.round(a + (z - a) * k);
+            const color = `rgb(${mix(150, 17)},${mix(157, 17)},${mix(166, 17)})`;
+            const weight = k >= 1 ? 700 : k >= 0.5 ? 600 : 400;
+            return `<span style="color:${color};font-weight:${weight}" title="${esc(b.label)} ${n}회 → ${p}점">${n}</span>`;
           }).join("");
           return `<div class="divider"></div><div class="tr"><div>
               <span>${esc(r.room)}</span><span class="seat">${esc(r.seat)}</span><span>${esc(r.name)}</span><span>${esc(r.examNo)}</span>${cells}<span class="log-total">${r.total}점</span>
