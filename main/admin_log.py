@@ -49,8 +49,15 @@ def read_log(path):
         key = admin_key(code, r.get("상세"))
         if not key:
             continue
-        events.append(dict(time=hhmmss(r), behavior=key, seat=r["좌석"], name=r["이름"], examNo=r["수험번호"], room=room))
-    return exam, room, dict(examId=exam, startedAt=started, endedAt=ended or (events[-1]["time"] if events else ""), events=events)
+        vt = r.get("영상시각(초)") or r.get("행동 시작(초)") or ""
+        events.append(dict(time=hhmmss(r), behavior=key, seat=r["좌석"], name=r["이름"], examNo=r["수험번호"], room=room,
+                           t=float(vt) if vt else None))           # t = 녹화 영상 속 시각(초) → 관리자 영상 검토에서 그 장면으로 이동
+    start_detail = next((r.get("상세", "") for r in rows if r["구분"] == "시험 시작"), "")
+    video = start_detail[3:].strip() if start_detail.startswith("영상 ") else ""   # '영상 T1_test3' → 재생한 영상 이름
+    # 감독관이 입실 체크한 수험생 (관리자 '실제 기록' 시험의 수험자 목록 = 이 사람들만)
+    present = [dict(seat=r["좌석"], name=r["이름"], examNo=r["수험번호"], room=room) for r in rows if r["구분"] == "입실"]
+    return exam, room, dict(examId=exam, startedAt=started, endedAt=ended or (events[-1]["time"] if events else ""), events=events,
+                            video=video, present=present)
 
 
 def admin_events(logs_dir):
@@ -65,10 +72,12 @@ def admin_events(logs_dir):
             latest[(exam, room)] = (p, d)
     out = {}
     for (exam, room), (p, d) in sorted(latest.items()):
-        o = out.setdefault(exam, dict(examId=exam, startedAt=d["startedAt"], endedAt=d["endedAt"], events=[], files=[]))
+        o = out.setdefault(exam, dict(examId=exam, startedAt=d["startedAt"], endedAt=d["endedAt"], events=[], files=[],
+                                      video=d.get("video", ""), present=[]))
         o["startedAt"] = min(o["startedAt"], d["startedAt"]) if o["startedAt"] and d["startedAt"] else o["startedAt"] or d["startedAt"]
         o["endedAt"] = max(o["endedAt"], d["endedAt"])
         o["events"] += d["events"]
+        o["present"] += d.get("present", [])
         o["files"].append(p.name)
     for o in out.values():
         o["events"].sort(key=lambda e: e["time"])

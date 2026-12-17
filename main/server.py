@@ -19,6 +19,7 @@
 API
     GET  /api/status                        준비 상태, 영상 이름·길이
     GET  /api/video                         재생할 녹화 영상 (Range 지원)
+    GET  /api/videos/{영상 이름}             관리자 영상 검토용 녹화 영상 (기록의 '시험 시작' 상세에 적힌 영상)
     POST /api/exam/start {t, students, seatMap, examId, room}   시험 시작 (t = 영상 시각)
     POST /api/exam/end   {t}                시험 종료 → 종료 후 작성 계산 시작
     GET  /api/exams/events                  관리자 '전체 기록' 용 시험별 기록 [{examId, startedAt, endedAt, events:[{time, behavior, seat, name, examNo, room}]}]
@@ -59,6 +60,20 @@ ACTION = {"ear_touch": "귀 만지기", "tilt": "몸 기울기", "glasses_on": "
           "absent": "자리 비움", "wrist_under_desk": "손 책상 아래", "note": "쪽지 사용 의심", "passing": "물건 건네기",
           "looking_around": "두리번거리기", "phone_use": "휴대폰 사용", "writing_after_end": "종료 후 작성",
           "posture_suspect": "손 내리고 숙임 (휴대폰 등 의심)", "passing_suspect": "물건 건네기 의심"}
+
+
+def video_of(name):
+    """영상 이름(T1_test3 등) → 녹화 영상 파일 (run_video 와 같은 규칙). 없으면 None"""
+    import run_video as RV
+
+    class A:
+        pass
+    A.name, A.video, A.stride = name, "", 3
+    try:
+        v = RV.find_video(A)[1]
+    except SystemExit:
+        return None
+    return v if v and v.exists() else None
 
 
 def alert_of(r):
@@ -326,6 +341,12 @@ def make_handler(rp):
                                            seats=sorted(rp.boxes)))
                 if u.path == "/api/video":
                     return self._file(rp.video, "video/mp4")
+                m = re.fullmatch(r"/api/videos/([^/]+)", unquote(u.path))
+                if m:                                       # 관리자 영상 검토: 그 기록을 만든 녹화 영상 (영상 이름 → 파일)
+                    v = video_of(m.group(1))
+                    if v is None:
+                        return self._json(dict(error="영상이 없습니다"), 404)
+                    return self._file(v, "video/mp4")
                 if u.path == "/api/exams/events":           # 관리자 '전체 기록': 시험별 실제 감지 기록
                     return self._json(admin_events(LOGS))
                 m = re.fullmatch(r"/api/exams/([^/]+)/events(\.csv)?", unquote(u.path))

@@ -69,7 +69,18 @@
       const total = q.get("total");
       if (total) document.getElementById("count-label").textContent = `수험자 ${total}명`;
       else document.querySelector(".webcam-full__count").hidden = true;
-      const back = new URLSearchParams({ tab: "video" });
+      // 실제 기록(main/server.py): ?video=영상 주소&t=재생 위치(초) → 그 영상을 그 위치부터 재생
+      const src = q.get("video");
+      if (src && src.startsWith("/api/videos/")) {
+        const v = document.getElementById("rec-video");
+        v.src = src;
+        v.hidden = false;
+        v.addEventListener("loadedmetadata", () => {
+          v.currentTime = Number(q.get("t")) || 0;
+          v.play().catch(() => {});
+        }, { once: true });
+      }
+            const back = new URLSearchParams({ tab: "video" });
       if (q.get("exam")) back.set("exam", q.get("exam"));
       if (q.get("no")) back.set("no", q.get("no"));
       document.getElementById("close").href = "report.html?" + back;

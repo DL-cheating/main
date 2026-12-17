@@ -526,7 +526,14 @@
   // 시험의 수험자 전체 (고사실별 명단을 합치고 각자 room 을 붙임): examinee/student1~5.json
   function studentsOf(x) {
     if (!x) return [];
-    return DATA.rosters.filter((o) => o.examId === x.examId).flatMap((r) => r.examinees.map((s) => ({ ...s, room: r.room })));
+    const all = DATA.rosters.filter((o) => o.examId === x.examId).flatMap((r) => r.examinees.map((s) => ({ ...s, room: r.room })));
+    // '실제 기록' 시험: 감독관이 입실 체크한 수험생만 (기록 파일의 '입실' 줄)
+    const present = x.live && (forExam(DATA.events, x) || {}).present;
+    if (present && present.length) {
+      const nos = new Set(present.map((p) => p.examNo));
+      return all.filter((s) => nos.has(s.examNo));
+    }
+    return all;
   }
 
   // 시험 상세·명단 화면에서 보고 있는 고사실 (고사실 드롭다운에서 고른 값, 기본은 시험의 고사실)
@@ -1424,7 +1431,14 @@
           .map((e) => ({ ...e, action: behaviorLabel(e.behavior) }))
       : [];
   // [백엔드] 영상 길이 → video.duration
-  const rvDur = (p) => Math.max(1, rvAlerts(p).length) * RV_CLIP;
+  // [백엔드 연결 12/17] '실제 기록' 시험: 기록에 영상 이름(video)·영상 시각(t)이 있으면 실제 녹화 영상으로 검토
+  //   영상 = GET /api/videos/{영상 이름} (main/server.py), 감지 구간을 누르면 그 장면 2초 전으로 이동. 더미 시험은 예전처럼 가짜 타이머
+  const rvLive = () => {
+    const ev = RV.ctx && forExam(DATA.events, RV.ctx.x);
+    return ev && ev.video ? ev : null;
+  };
+  const rvPlayer = () => document.querySelector("[data-rv-player]");
+  const rvDur = (p) => (rvLive() ? rvPlayer().duration || 0 : Math.max(1, rvAlerts(p).length) * RV_CLIP);
 
   function drawMain() {
     const p = rvPerson();
@@ -1467,27 +1481,45 @@
           room: `${RV.ctx.x.siteShort} ${p.room}`,
           // 영상은 고사실 전체를 찍은 것 → 그 고사실 수험자 수
           total: String(studentsOf(RV.ctx.x).filter((st) => !st.room || st.room === p.room).length),
+          // 실제 기록: 같은 녹화 영상과 지금 재생 위치 (누르는 순간 위치로 바꿈 — bindReview)
+          ...(rvLive() ? { video: `/api/videos/${encodeURIComponent(rvLive().video)}`, t: "0" } : {}),
         })
       : "webcam-full.html";
+    const live = rvLive();
+    const player = rvPlayer();
+    if (player) {
+      player.hidden = !live;
+      const src = live ? `/api/videos/${encodeURIComponent(live.video)}` : "";
+      if ((player.dataset.src || "") !== src) {
+        player.pause();
+        player.dataset.src = src;
+        if (src) player.src = src;
+        else player.removeAttribute("src");
+        player.load();
+      }
+    }
     drawTime();
   }
 
   function drawTime() {
     const p = rvPerson();
     const dur = p ? rvDur(p) : 0;
-    const t = Math.min(RV.t, dur);
+    const live = rvLive();
+    const t = live ? rvPlayer().currentTime || 0 : Math.min(RV.t, dur);
     document.querySelector("[data-rv-time]").textContent = `${mmss(t)} / ${mmss(dur)}`;
     document.querySelector("[data-rv-bar]").style.width = dur ? `${(t / dur) * 100}%` : "0";
     const track = document.querySelector("[data-rv-track]");
     track.setAttribute("aria-valuemax", String(dur));
     track.setAttribute("aria-valuenow", String(Math.floor(t)));
     track.setAttribute("aria-valuetext", `${mmss(t)} / ${mmss(dur)}`);
-    const cur = Math.min(Math.floor(t / RV_CLIP), rvAlerts(p).length - 1);
+    const cur = live
+      ? rvAlerts(p).reduce((k, a, i) => (a.t != null && a.t - 2 <= t + 0.3 ? i : k), -1)   // 지금 영상 위치 직전의 감지 구간
+      : Math.min(Math.floor(t / RV_CLIP), rvAlerts(p).length - 1);
     document.querySelectorAll("[data-mark]").forEach((m) => m.setAttribute("aria-current", String(Number(m.dataset.mark) === cur)));
     // 재생 중이면 일시정지(pause) 아이콘, 멈춰 있으면 재생 아이콘
     const play = document.querySelector("[data-rv-play]");
     const icon = play.querySelector("img");
-    const playing = !!RV.timer;
+    const playing = live ? !rvPlayer().paused : !!RV.timer;
     play.setAttribute("aria-label", playing ? "일시정지" : "재생");
     icon.src = `../icon/${playing ? "pause.svg" : "play-filled.svg"}`;
     icon.width = icon.height = playing ? 14 : 16;
@@ -1496,12 +1528,18 @@
   function stopPlay() {
     clearInterval(RV.timer);
     RV.timer = null;
+    const pl = rvPlayer();
+    if (pl && !pl.paused) pl.pause();
   }
 
   // [백엔드] 실제 영상이면 여기서 video.currentTime = sec
   function seek(sec) {
     const p = rvPerson();
     if (!p) return;
+    if (rvLive()) {
+      rvPlayer().currentTime = Math.max(0, sec);
+      return drawTime();
+    }
     RV.t = Math.max(0, Math.min(sec, rvDur(p)));
     drawTime();
   }
@@ -1510,6 +1548,15 @@
     const main = document.querySelector("[data-rv-main]");
     if (main.dataset.bound) return;
     main.dataset.bound = "1";
+    const full = document.querySelector("[data-rv-full]");
+    full.addEventListener("click", () => {
+      if (!rvLive() || !full.href.includes("video=")) return;
+      const u = new URL(full.href);
+      u.searchParams.set("t", String(Math.floor(rvPlayer().currentTime || 0)));
+      full.href = u.toString();
+    });
+    const pl = rvPlayer();
+    if (pl) ["timeupdate", "play", "pause", "loadedmetadata", "seeked"].forEach((ev) => pl.addEventListener(ev, () => RV.ctx && drawTime()));
     document.querySelector("[data-rv-people]").addEventListener("click", (e) => {
       const b = e.target.closest(".rv-person");
       if (b) selectPerson(b.dataset.no);
@@ -1529,6 +1576,12 @@
     document.querySelector("[data-rv-play]").addEventListener("click", () => {
       const p = rvPerson();
       if (!p) return;
+      if (rvLive()) {
+        const v = rvPlayer();
+        if (v.paused) v.play().catch(() => {});
+        else v.pause();
+        return drawTime();
+      }
       if (RV.timer) {
         stopPlay();
         return drawTime();
@@ -1546,7 +1599,10 @@
     });
     document.querySelector("[data-rv-marks]").addEventListener("click", (e) => {
       const m = e.target.closest("[data-mark]");
-      if (m) seek(Number(m.dataset.mark) * RV_CLIP);
+      if (!m) return;
+      const a = rvAlerts(rvPerson())[Number(m.dataset.mark)];
+      if (rvLive() && a && a.t != null) seek(Math.max(0, a.t - 2));   // 실제 영상: 경고 2초 전부터
+      else seek(Number(m.dataset.mark) * RV_CLIP);
     });
     const track = document.querySelector("[data-rv-track]");
     track.addEventListener("click", (e) => {
